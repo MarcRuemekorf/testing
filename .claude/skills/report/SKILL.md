@@ -28,6 +28,8 @@ It reads `test-cases/<KEY>/results.json` and `cases.json`.
   metadata): call `discover`, then `executeRead` for lookups or
   `executeWrite` for the link, with the discovered operation name. Never
   call `executeDestructive`, and never edit or transition existing issues.
+  Use `addOrEditJiraIssueComment` only to add a comment: never pass a
+  comment id to edit one, not even a comment this skill posted earlier.
 - If the server needs authentication, tell the user to run `/mcp` and sign
   in to it.
 - Every story and Bug in this report must be on `jira.site`. Never post
@@ -177,6 +179,26 @@ invent a convention.
   results are appended. A case without a sheet row (`origin: "ac-derived"`
   on a case sheet) is never added to the test-case tab on its own
   initiative: list these cases and ask whether to add rows for them.
+- **The right row**: row numbers shift when the team sorts, inserts, or
+  deletes rows. Read the row's story-key cell (and case-id cell on a case
+  sheet) and check it still holds this case's key. If it doesn't, find
+  the key in the tab: exactly one match becomes the target row, and the
+  draft says it moved. No match or several matches: stop for that case
+  and ask.
+- **The right columns**: find each result column by its header name
+  (`columns.result` in `config.json`) in the tab's current header row,
+  never by a column letter remembered from setup. If a header is missing
+  or appears twice, stop and ask.
+- **The tester's own row only**: read the row's tester column. The row is
+  the tester's when it holds `session.tester`, alone or among several
+  names (`Olivier & Marc`).
+  - Empty: the row may be recorded. When the result's tester column is
+    the same column (a tab without a separate "Tested by"), writing the
+    name claims the row: say so in the draft.
+  - Someone else's name (assigned after collect): leave the row and the
+    ticket's Jira posts out of this report entirely, and warn: the tester
+    has to agree it with them and change the name in the sheet first.
+    Never write over another tester's name, in any column.
 - **Ticket sheets** (`rowModel: "ticket"`): write one result per ticket,
   from `row` in `results.json`, not one per case. When `row` is `null`
   (nothing was automated), leave the row unchanged.
@@ -187,11 +209,18 @@ invent a convention.
   defect references with the Jira keys from this report. A Bug drafted but
   not yet created has no key yet, so mark it `<new Bug>` in the draft and
   fill it in after posting.
-- **Current content**: read the target cells now. A cell that already holds
-  a value is shown in the draft as `old → new`, so overwriting is a
-  visible choice. For a cell with existing text, follow `context.md`'s
-  rule (for example "add the note after it as an update; replace only with
-  explicit permission"). Without such a rule, ask.
+- **Current content**: read the target cells now. Without asking, report
+  only fills an empty cell, or replaces a placeholder state (`Not started`,
+  `In progress`) on the tester's own row. Everything else that already
+  holds a value is not overwritten by default:
+  - For a notes cell, follow `context.md`'s rule (for example "add the
+    note after it as an update").
+  - Any other existing value (a result such as `Passed`, a date, a name)
+    stays as it is unless the user gives explicit permission **for that
+    cell**. Show it in the draft as `old → new (needs permission)`, and
+    ask per cell. A general "go ahead" on the whole draft is not
+    permission. Without permission, the cell keeps its value, and the
+    draft says what was not recorded.
 - **Instructions it can't follow**: from the "Not followed automatically"
   section of `context.md`. Add them to the draft as reminders for the
   tester.
@@ -215,9 +244,11 @@ Write in this order:
      `mcp__claude_ai_Google_Sheets__append_values`, and
      `mcp__claude_ai_Google_Sheets__update_spreadsheet` in one ToolSearch
      call if they are deferred.
-   - Right before writing, **re-read the target cells**. If any changed
-     since the draft (someone else recorded a result meanwhile), stop and
-     show the difference before writing anything.
+   - Right before writing, **re-read the target rows**: the key cell, the
+     tester column, and the target cells. If the key moved, the row is now
+     someone else's, or a target cell changed since the draft (someone
+     else recorded a result meanwhile), stop and show the difference
+     before writing anything.
    - Values: `update_values` on exactly the target range, one call per
      contiguous block. For a log tab, use `append_values`. `update_values`
      takes strings, numbers, and booleans.

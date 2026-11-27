@@ -1,16 +1,18 @@
 ---
 name: setup
-description: Records the testing context once - which Google Sheet and tabs hold the test cases, the column mapping, and the sheet's own instructions for recording results (result states, which cells to fill, formats, colours, defect references) - and turns them into confirmed rules in test-cases/context.md that collect, prepare, test, and report follow. Use when setting up the pipeline for a sheet, when pointing it at instruction or test-case tabs, or when the sheet's recording instructions have changed.
+description: Records the testing context once - which Google Sheet and tabs hold the test cases, the column mapping, the tester, and the sheet's own instructions for recording results (result states, which cells to fill, formats, colours, defect references) - and turns them into confirmed rules in test-cases/context.md that collect, prepare, test, and report follow. Use when setting up the pipeline for a sheet, when pointing it at instruction or test-case tabs, or when the sheet's recording instructions have changed.
 argument-hint: "[sheet-url] [instruction tab or range...]"
 ---
 
 # Set up the testing context
 
 Run this once per sheet. It records everything the pipeline needs to know
-about the sheet, so the other stages only need a story, tester, and topic:
+about the sheet and who tests, so the other stages only need a story and
+a topic:
 
 - `test-cases/config.json`: where things are (the Jira site and its MCP
   server, the sheet, its tabs, the column mapping, the instruction ranges)
+  and the tester
 - `test-cases/context.md`: the confirmed rules for recording results
 - `test-cases/instructions-snapshot.json`: the instructions verbatim, as
   captured, which collect compares against on every run to detect changes
@@ -92,7 +94,15 @@ The claude.ai Google Sheets connector. If its tools are deferred, load
      an Action column whose value isn't "Test").
    - `neverWrite`: columns the pipeline must never write, such as a column
      that mirrors Jira status.
-6. **Derive the rules** into `context.md` (format below). For each rule,
+6. **The tester**: who runs the pipeline from this checkout. The config is
+   git-ignored, so each tester has their own setup, and collect takes the
+   tester from here instead of asking every session. Ask for the name, and
+   offer the distinct values of the tabs' tester columns, so it matches
+   the sheet exactly: collect checks it on the topic's rows, and report
+   writes it in the tester result column and credits it in Jira. Never infer it from
+   the git config, the OS user, or the Jira account. To switch tester,
+   run setup again.
+7. **Derive the rules** into `context.md` (format below). For each rule,
    note the instruction it comes from, quoted in short. Where the
    instructions are silent or ambiguous, propose a rule and **mark it
    `(proposed)`**. Don't present a guess as the sheet's rule. In
@@ -120,12 +130,12 @@ The claude.ai Google Sheets connector. If its tools are deferred, load
      follows that section instead of its default comment-or-Bug routing.
    - **One row, several cases** (`rowModel: "ticket"`): how case results
      combine into the row's one state, such as "the worst result counts".
-7. **Confirm**: show the Jira server and site, the column mapping, and the rules, with the
+8. **Confirm**: show the Jira server and site, the column mapping, the tester, and the rules, with the
    `(proposed)` ones highlighted, and let the user correct them. Write the
    files only after the user agrees.
-8. **Save**:
-   - `config.json`: `jira`, `sheet` (with per-tab `columns`), and
-     `instructions` (shape below). Keep an existing `session` block as it
+9. **Save**:
+   - `config.json`: `jira`, `tester`, `sheet` (with per-tab `columns`),
+     and `instructions` (shape below). Keep an existing `session` block as it
      is.
    - `instructions-snapshot.json`: built mechanically, never retyped by
      hand, so collect can rebuild the same file and compare it exactly.
@@ -137,7 +147,7 @@ The claude.ai Google Sheets connector. If its tools are deferred, load
      and a trailing newline.
    - `context.md`: the confirmed rules, with `(proposed)` markers removed
      from the rules the user accepted.
-9. Suggest `/collect` next.
+10. Suggest `/collect` next.
 
 ## `config.json` additions
 
@@ -148,6 +158,7 @@ The claude.ai Google Sheets connector. If its tools are deferred, load
     "site": "https://<company>.atlassian.net",
     "cloudId": "<from getAccessibleAtlassianResources>"
   },
+  "tester": "Anna",
   "sheet": {
     "spreadsheetId": "<id>",
     "url": "<full url>",

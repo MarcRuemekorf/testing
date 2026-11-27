@@ -1,7 +1,7 @@
 ---
 name: collect
-description: Starts a test session for a tester and topic, checks that the sheet's recording instructions haven't changed since setup, and collects its raw inputs - Jira stories (description, acceptance criteria, status, links) from the local Atlassian MCP server and test-case rows from a Google Sheet - saving them verbatim to test-cases/<STORY-KEY>/source.md and the session to test-cases/config.json. The scope is dynamic - any mix of story keys, JQL, tester, and topic. Use when asked to collect, fetch, or gather test cases or acceptance criteria, for stories, a tester, or a topic, or as the first step before prepare.
-argument-hint: "[STORY-KEY...] [jql:\"...\"] [tester:<name>] [topic:<topic>] [sheet-url]"
+description: Starts a test session on a topic for the tester recorded at setup, checks that the sheet's recording instructions haven't changed since setup, and collects its raw inputs - Jira stories (description, acceptance criteria, status, links) from the local Atlassian MCP server and test-case rows from a Google Sheet - saving them verbatim to test-cases/<STORY-KEY>/source.md and the session to test-cases/config.json. The scope is dynamic - any mix of story keys, JQL, and topic. Use when asked to collect, fetch, or gather test cases or acceptance criteria, for stories or a topic, or as the first step before prepare.
+argument-hint: "[STORY-KEY...] [jql:\"...\"] [topic:<topic>] [sheet-url]"
 ---
 
 # Collect test cases
@@ -44,55 +44,68 @@ topic. The tester and topic are recorded in `test-cases/config.json`, carried
 into every later stage, and shown in the Jira report ("Tested by ... · Topic
 ..."). A session can't start without both.
 
-- **Tester**: the person doing the testing, as they want to be named in Jira.
-  Take it from `tester:` or the request. If it's missing, ask, and offer the
-  previous session's tester as the default. Never infer it from the git
-  config, the OS user, or the Jira account.
+- **Tester**: always `tester` in `config.json`, recorded once by setup.
+  Collect doesn't take a tester as input. When a run asks for another
+  tester, say that the tester is set at setup, and offer to run setup
+  again to change it. The tester doesn't select rows: the topic does.
 - **Topic**: what is being tested, such as a feature area ("Checkout"), a
   release, or an epic. Take it from `topic:` or the request. If only story
   keys were given, propose one from their shared epic, component, or summary,
   and confirm it with the user.
 
-If `config.json` already holds a session with a different tester or topic,
+If `config.json` already holds a session with a different topic, or a
+tester that no longer matches `tester`,
 ask whether to **start a new session** (it replaces the session block; story
 folders stay) or **add** these stories to the current one.
 
 ## Scope: what to collect
 
 The scope is any mix of the inputs below, given as arguments or in plain
-language ("everything Anna tests for checkout"):
+language ("everything for checkout"):
 
 | Input | Selects |
 | --- | --- |
 | Story keys (`SHOP-123`) | Those stories |
 | `jql:"..."` | The issues the query returns |
-| `tester:<name>` | Sheet rows whose tester column matches |
 | `topic:<topic>` | Sheet rows whose topic column matches, or the sheet tab named after the topic (see `topicSource` below) |
 | A sheet URL | Which sheet to read. Else `sheet` in `config.json`, else ask. The spreadsheet id is the segment after `/d/`, and `#gid=` names the tab. |
 
 How the scope resolves:
 
-- **Filters combine with AND.** `tester:Anna topic:Checkout` means Anna's
-  rows on Checkout, not every row of either.
-- **Tester and topic filter the sheet, not Jira.** A tester is often not the
-  Jira assignee, so never map `tester:` onto assignee, reporter, or any other
-  Jira field. If the sheet has no tester column, tester is recorded for the
-  session but filters nothing. Say so.
+- **The topic selects, the tester never does.** `topic:Checkout` means
+  every Checkout row, whoever's name is in its tester column. The topic
+  filters the sheet, not Jira.
+- **Check the tester's name on the selected rows.** For each row, compare
+  its tester column with `tester`. A name among several (`Olivier & Marc`)
+  counts as a match. Collect never writes the name itself, and never maps
+  the tester onto a Jira field such as assignee. If the sheet has no
+  tester column, skip this check and say so.
+  - **Empty**: the row is collected. List it in the scope summary and tell
+    the tester to put their name in the tester column of that row (tab
+    and row number).
+  - **Someone else's name**: the row is never collected, whatever the
+    request, including explicit story keys. Warn, naming each row (tab,
+    row number, key) and who it is assigned to, and give the follow-up:
+    to take it over, agree it with that tester and change the name in the
+    sheet, then run collect again. The sheet decides who tests a row, so
+    collect offers no way around it.
 - **The stories come from the selected rows**: the distinct values in their
   story-key column, plus any keys or JQL results given explicitly. For an
-  explicit key, also take its rows that pass the tester and topic filters.
+  explicit key, also take its rows that pass the topic filter.
 - **When topic matches no sheet rows** (no topic column or tab, or no
   matches), offer a Jira search instead, such as
   `labels = "<topic>" OR component = "<topic>" OR "Epic Link" = <key>`,
   adapted to the site's fields. Run it only after the user agrees, and
   collect its stories without sheet rows.
-- **Matching**: compare tester, topic, and story keys case-insensitively
+- **Matching**: compare topic, tester names, and story keys case-insensitively
   with whitespace trimmed. When nothing matches exactly but near values
-  exist (`Ana` / `Anna`, `checkout` / `Checkout flow`), show them and ask.
+  exist (`checkout` / `Checkout flow`), show them and ask.
   Never widen the match on your own.
 - **Confirm before collecting.** Show the resolved scope: tester, topic,
   each story with its summary, status, and number of matched rows, plus any
-  matched rows without a story key. Collect after the user agrees. With more
+  matched rows without a story key, the rows missing the tester's name,
+  and the warning for rows left out because they are assigned to someone
+  else. Collect after the user agrees. With more
   than ten stories, ask first whether the scope is meant to be that wide.
 
 Sub-tasks: when a key or row points at a sub-task or another non-story
@@ -106,6 +119,8 @@ issue, use its parent story instead and say so.
    for this sheet yet: follow the setup skill (`.claude/skills/setup/SKILL.md`)
    first, then continue here. If a sheet URL was given that differs from
    `config.json`, that is a new sheet: run setup for it too.
+   - If `tester` is missing, run setup's tester step first and save it,
+     then continue.
    - If `jira.cloudId` is `null` (the site is pending), stop. Tell the user
      to sign in to `jira.server` with `/mcp` and run `/setup` again to
      verify the site. Never collect against an unverified site.
@@ -153,26 +168,30 @@ issue, use its parent story instead and say so.
 7. **Save the session** to `test-cases/config.json`.
 8. **Report back** in a few lines: tester, topic, and per story its status,
    the number of ACs (and where they came from), and the number of rows.
-   Also list anything missing or odd: no ACs, no rows, rows without a story
+   Repeat the sheet to-dos: rows still missing the tester's name, and
+   the rows left out because they are assigned to someone else, with the
+   follow-up to take one over. Also list anything missing or odd: no ACs, no rows, rows without a story
    key, rows that reference ACs that don't exist, or a story already Done.
    Then suggest `/prepare`, which with no argument prepares every story in
    the session.
 
 ## `test-cases/config.json`
 
-Setup writes `jira`, `sheet` (with per-tab `columns`), and `instructions`
-(see the setup skill). This skill reads them and only writes the `session`
-block:
+Setup writes `jira`, `tester`, `sheet` (with per-tab `columns`), and
+`instructions` (see the setup skill). This skill reads them and only writes
+the `session` block, copying `tester` into it so later stages read it from
+the session:
 
 ```json
 {
   "jira": { "...": "from setup" },
+  "tester": "Anna",
   "sheet": { "...": "from setup" },
   "instructions": { "...": "from setup" },
   "session": {
-    "tester": "Anna de Vries",
+    "tester": "Anna",
     "topic": "Checkout",
-    "scope": { "stories": [], "jql": null, "tester": "Anna de Vries", "topic": "Checkout" },
+    "scope": { "stories": [], "jql": null, "topic": "Checkout" },
     "stories": ["SHOP-123", "SHOP-130"],
     "startedAt": "<ISO timestamp>",
     "updatedAt": "<ISO timestamp>"
@@ -199,7 +218,7 @@ block:
 - Project: <project key> · Epic: <key or none> · Components: <...> · Labels: <...> · Fix versions: <...>
 - Session: tester <tester> · topic <topic>
 - Collected: <ISO timestamp>
-- Sheet: <url>, tab "<tab>", rows <n, m, ...> (filters: <tester/topic filters applied, or none>)
+- Sheet: <url>, tab "<tab>", rows <n, m, ...> (filters: <topic filter applied, or none>; tester name missing on rows <...>, or none)
 
 ## Description
 

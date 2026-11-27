@@ -108,6 +108,11 @@ After the final run, build `test-cases/<KEY>/results.json` from
 `<case id>: ` prefix of the test title (the last entry of `titlePath`).
 Every case in `cases.json` appears exactly once in `results.json`.
 
+When a `results.json` already exists, carry each case's `reportedAs` and
+`recordedInSheet` over into the new one. Report relies on them to know
+what is already in Jira and the sheet, so dropping them leads to duplicate
+posts.
+
 ```json
 {
   "story": { "key": "SHOP-123", "url": "...", "statusCategory": "In Progress" },
