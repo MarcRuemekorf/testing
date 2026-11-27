@@ -1,15 +1,21 @@
 ---
-name: prepare-test-cases
-description: Turns the raw Jira story and Google Sheet rows collected in test-cases/<STORY-KEY>/source.md into a reviewed, structured test plan at test-cases/<STORY-KEY>/cases.json - each case traced to its acceptance criteria and sheet row, with steps, expected results, test data, and whether it can be automated with e2e. Use after collect-test-cases, or when asked to prepare, normalize, or review test cases for a story.
-argument-hint: <STORY-KEY>
+name: prepare
+description: Turns the raw Jira story and Google Sheet rows collected in test-cases/<STORY-KEY>/source.md into a reviewed, structured test plan at test-cases/<STORY-KEY>/cases.json - each case traced to its acceptance criteria and sheet row, with steps, expected results, test data, and whether it can be automated with e2e. Use after collect, or when asked to prepare, normalize, or review test cases for a story or the current test session.
+argument-hint: "[STORY-KEY...]"
 ---
 
 # Prepare test cases
 
-Second stage of the testing pipeline (collect → **prepare** → run → report).
+Second stage of the testing pipeline (collect → **prepare** → test → report).
 It reads `test-cases/<KEY>/source.md` and writes `test-cases/<KEY>/cases.json`.
-It works offline from that file and calls no MCP server. If `source.md` is
-missing, or older than the user expects, run collect-test-cases first.
+It works offline from those files and calls no MCP server. If `source.md` is
+missing, or older than the user expects, run collect first.
+
+**Which stories**: the keys given as arguments. With none, use every story
+in `session.stories` from `test-cases/config.json`, and name the session's
+tester and topic before starting. With no keys and no session, ask. Prepare
+the stories one at a time, with one review per story, unless the user asks
+to review them together.
 
 The Jira acceptance criteria say **what** must hold. The sheet rows say **how**
 QA wants it checked. Both feed the plan.
@@ -41,16 +47,20 @@ QA wants it checked. Both feed the plan.
    origin, priority, automation. Then list the AC coverage (each AC →
    case ids) and the open questions. Let the user adjust, then write
    `cases.json`. If a previous `cases.json` exists, show what changed.
-7. Suggest `/run-e2e-tests <KEY>` next.
+7. Suggest `/test` next. With no argument, it tests every story in the
+   session.
 
 ## Rules
 
 - Secrets never go in `cases.json`. When a case needs an account or a key,
-  put a **name** in `testData` (`"credential": "standard-user"`). The run
+  put a **name** in `testData` (`"credential": "standard-user"`). The test
   stage maps it to e2e `credentials` or `secrets` in `e2e.config.ts`, read
   from environment variables.
 - Keep ids stable across re-runs: an existing case keeps its id even if its
   sheet row moves. The run and report stages key results on these ids.
+- `session` is copied from the `Session:` line of `source.md`, which
+  records who collected the story and under which topic. Don't take it from
+  the current `config.json`, which may since belong to another session.
 - `acceptanceCriteria` is copied verbatim from `source.md`. The report stage
   uses it to decide whether a failure is in the story's scope.
 
@@ -67,6 +77,7 @@ QA wants it checked. Both feed the plan.
     "statusCategory": "In Progress",
     "acceptanceCriteria": [{ "id": "AC1", "text": "verbatim" }]
   },
+  "session": { "tester": "Anna de Vries", "topic": "Checkout" },
   "sources": {
     "sourceFile": "test-cases/SHOP-123/source.md",
     "collectedAt": "<ISO timestamp from source.md>",

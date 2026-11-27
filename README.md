@@ -7,11 +7,12 @@ reports the defects it finds back to Jira.
 
 ```mermaid
 flowchart LR
+    T([Tester + topic]) --> C
     J[(Jira story)] --> C
     S[(Google Sheet)] --> C
-    C["/collect-test-cases"] -->|source.md| P["/prepare-test-cases"]
-    P -->|cases.json| R["/run-e2e-tests"]
-    R -->|results.json| B["/report-to-jira"]
+    C["/collect"] -->|source.md| P["/prepare"]
+    P -->|cases.json| R["/test"]
+    R -->|results.json| B["/report"]
     B -->|in scope| CM[Comment on story]
     B -->|out of scope| BUG[New linked Bug]
 ```
@@ -23,22 +24,44 @@ in `.claude/skills/`. The stages hand off through files in
 `test-cases/<STORY-KEY>/`, so you can inspect any stage, edit its output, or
 rerun it on its own.
 
+Work happens in a **session**: one tester testing one topic. `/collect`
+starts the session and saves it to `test-cases/config.json`. The later
+stages work on the session's stories when you give them no story keys, and
+the Jira report credits the session's tester and topic.
+
 | Stage | Reads | Writes |
 | --- | --- | --- |
-| `/collect-test-cases <KEY> [sheet-url]` | The Jira story (description, acceptance criteria, status, links) and the sheet rows for that story | `source.md`, a verbatim snapshot |
-| `/prepare-test-cases <KEY>` | `source.md` | `cases.json`, the reviewed test plan |
-| `/run-e2e-tests <KEY>` | `cases.json` | `tests/<key>.e2e.ts` and `results.json` |
-| `/report-to-jira <KEY>` | `results.json` | A Jira comment or Bugs, logged in `report.md` |
+| `/collect [scope]` | The Jira stories in scope (description, acceptance criteria, status, links) and the matching sheet rows | The session in `config.json`, and `source.md` per story, a verbatim snapshot |
+| `/prepare [KEY...]` | `source.md` | `cases.json`, the reviewed test plan |
+| `/test [KEY...]` | `cases.json` | `tests/<key>.e2e.ts` and `results.json` |
+| `/report [KEY...]` | `results.json` | A Jira comment or Bugs, logged in `report.md` |
 
 ### Collect
 
-Fetches the story. If you give it a sub-task, it collects the parent story
-instead. It reads the acceptance criteria from a custom field, a description
-section, or a checklist, and numbers them `AC1`, `AC2`, and so on. It also
-reads the sheet rows whose story-key column matches the story. The first
-time, it asks you to confirm which sheet column means what, and saves that
-mapping to `test-cases/config.json`. This stage only reads from Jira and
-the sheet.
+Starts a session. It always needs a **tester** (how they are named in Jira
+reports) and a **topic** (the feature area, release, or epic being tested),
+and asks for whichever is missing.
+
+The scope is dynamic. Mix any of these:
+
+| Scope | Selects |
+| --- | --- |
+| `SHOP-123 SHOP-130` | Those stories |
+| `jql:"project = SHOP AND sprint in openSprints()"` | The issues the query returns |
+| `tester:Anna` | Sheet rows in Anna's tester column |
+| `topic:Checkout` | Sheet rows with that topic, from a column or a tab per topic |
+
+Filters combine (`tester:Anna topic:Checkout` means Anna's checkout rows),
+and the stories follow from the rows they select. Tester filters only the
+sheet. It is never matched to a Jira assignee. If a topic has no sheet
+rows, collect offers a Jira search on labels, components, or epic instead.
+It always shows the resolved scope and waits for your OK.
+
+For each story, it reads the acceptance criteria from a custom field, a
+description section, or a checklist, and numbers them `AC1`, `AC2`, and so
+on. The first time, it asks you to confirm which sheet column means what,
+including tester and topic, and saves that mapping to
+`test-cases/config.json`. This stage only reads from Jira and the sheet.
 
 ### Prepare
 
@@ -48,11 +71,12 @@ adds one. It marks each case as automatable with e2e or manual, and lists
 ambiguities as open questions instead of guessing. You review the plan
 before it is saved.
 
-### Run
+### Test
 
 Writes one e2e test file per story and one test per automatable case. Each
 test title starts with its case id, which is how results map back to
-cases. The skill then runs the tests and sorts every failure into one of
+cases. Tests are tagged with the story key and the topic, so
+`npx e2e run --tag topic-checkout` runs a whole topic. The skill then runs the tests and sorts every failure into one of
 three kinds:
 
 - **Test defect**: the test itself is wrong. The skill fixes the test and
@@ -75,10 +99,11 @@ Routes each app defect:
   acceptance criteria (a regression, or a side effect elsewhere in the app),
   or when the story is already Done.
 
-Before drafting, the skill checks for existing comments and open Bugs that
+Every comment and Bug says who tested it and under which topic ("Tested
+by Anna · Topic: Checkout"). Before drafting, the skill checks for existing comments and open Bugs that
 already cover the finding. **It posts nothing until you confirm the
 drafts.** Claude can't start this skill on its own initiative: you have to
-type `/report-to-jira`.
+type `/report`.
 
 ## Setup
 
@@ -130,14 +155,18 @@ the Jira site, and a Google account that can read the test-case sheet.
 In a Claude Code session in this directory:
 
 ```text
-/collect-test-cases SHOP-123 https://docs.google.com/spreadsheets/d/<id>/edit
-/prepare-test-cases SHOP-123
-/run-e2e-tests SHOP-123
-/report-to-jira SHOP-123
+/collect tester:Anna topic:Checkout https://docs.google.com/spreadsheets/d/<id>/edit
+/prepare
+/test
+/report
 ```
 
-You can also ask in plain words, such as "collect and prepare the test
-cases for SHOP-123". The first three skills start from a request like that.
+Without story keys, each stage works on every story in the session. Give
+keys to work on specific stories: `/collect SHOP-123 tester:Anna
+topic:Checkout`, then `/test SHOP-123`.
+
+You can also ask in plain words, such as "collect everything Anna tests
+for checkout". The first three skills start from a request like that.
 The report skill only runs when you type its command.
 
 ## Layout

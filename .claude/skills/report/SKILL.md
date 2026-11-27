@@ -1,13 +1,20 @@
 ---
-name: report-to-jira
-description: Reports the app defects found by run-e2e-tests (test-cases/<STORY-KEY>/results.json) to Jira, either as one comment on the parent story (failures within the story's acceptance criteria while it is still open) or as new Bug issues linked to the story (out-of-scope failures, regressions, or a story already Done). Drafts everything first and posts only after the user confirms.
-argument-hint: <STORY-KEY>
+name: report
+description: Reports the app defects found by the test skill (test-cases/<STORY-KEY>/results.json) to Jira, credited to the session's tester and topic, either as one comment on the parent story (failures within the story's acceptance criteria while it is still open) or as new Bug issues linked to the story (out-of-scope failures, regressions, or a story already Done). Drafts everything first and posts only after the user confirms.
+argument-hint: "[STORY-KEY...]"
 disable-model-invocation: true
 ---
 
 # Report findings to Jira
 
-Last stage of the testing pipeline (collect → prepare → run → **report**).
+Last stage of the testing pipeline (collect → prepare → test → **report**).
+
+**Which stories**: the keys given as arguments. With none, use every story
+in `session.stories` from `test-cases/config.json` that has a
+`results.json`. With no keys and no session, ask. Draft all of them first,
+then confirm them all together, so the user reviews everything that will
+be posted in one pass.
+
 It reads `test-cases/<KEY>/results.json` and `cases.json`, and writes to
 Jira through the local `atlassian` MCP server. v2 exposes discovery and
 execute tools: discover the operation (add comment, create issue, create
@@ -67,6 +74,7 @@ finding:
 
 ```markdown
 **E2E test run: <n> acceptance criteria not met**
+Tested by <tester> · Topic: <topic>
 Run: <runAt> · Environment: <appUrl> · <browser> · e2e <version>
 
 **<AC id>: <AC text, shortened if long>**
@@ -92,6 +100,7 @@ cause share one Bug, and its description lists both.
   ```markdown
   Found by e2e case <case id> while testing <KEY> (<story summary>).
 
+  **Tested by**: <tester> · **Topic**: <topic>
   **Environment**: <appUrl> · <browser> · <runAt>
 
   **Preconditions**
@@ -112,6 +121,10 @@ cause share one Bug, and its description lists both.
   pick the plain "relates" one).
 - Priority: set it only if the field exists and the case's `priority`
   maps clearly onto it. Otherwise leave the default.
+
+`<tester>` and `<topic>` come from `session` in `results.json`. The tester
+is credited as plain text: don't @-mention them or set them as assignee or
+reporter, because the tester's Jira account isn't known.
 
 Comment and description bodies are Markdown. If the tool asks for
 Atlassian Document Format instead, convert them and keep the structure.

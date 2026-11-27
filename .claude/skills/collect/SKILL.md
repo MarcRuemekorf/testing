@@ -1,0 +1,207 @@
+---
+name: collect
+description: Starts a test session for a tester and topic, and collects its raw inputs - Jira stories (description, acceptance criteria, status, links) from the local Atlassian MCP server and test-case rows from a Google Sheet - saving them verbatim to test-cases/<STORY-KEY>/source.md and the session to test-cases/config.json. The scope is dynamic - any mix of story keys, JQL, tester, and topic. Use when asked to collect, fetch, or gather test cases or acceptance criteria, for stories, a tester, or a topic, or as the first step before prepare.
+argument-hint: "[STORY-KEY...] [jql:\"...\"] [tester:<name>] [topic:<topic>] [sheet-url]"
+---
+
+# Collect test cases
+
+First stage of the testing pipeline:
+
+1. **collect** (this skill) → session in `test-cases/config.json`, and `test-cases/<KEY>/source.md` per story
+2. prepare → `test-cases/<KEY>/cases.json`
+3. test → `tests/<key>.e2e.ts`, `test-cases/<KEY>/results.json`
+4. report → Jira comment or Bug, logged in `test-cases/<KEY>/report.md`
+
+This skill only **reads** from Jira and Google Sheets. It never writes to either.
+
+## Connections
+
+- **Jira**: the `atlassian` MCP server, registered in local scope for this project
+  (`https://mcp.atlassian.com/v2/mcp`). v2 exposes discovery and execute tools
+  rather than one fixed tool per action: discover the operation you need (get
+  an issue, search with JQL, list accessible resources for the cloud id), then
+  call it. If the server reports it needs authentication, stop and tell the
+  user to run `/mcp`, select `atlassian`, and sign in. Use only this server for
+  Jira. Ignore any `claude_ai_Atlassian` connector, which is a different
+  connection.
+- **Google Sheets**: the claude.ai Google Sheets connector, with tools
+  `mcp__claude_ai_Google_Sheets__get_spreadsheet` (tabs and dimensions) and
+  `mcp__claude_ai_Google_Sheets__get_values` (cell ranges). If they are deferred,
+  load both in one ToolSearch call (`select:` with both names). Never call the
+  connector's write tools (`append_values`, `update_values`, `batch_clear_values`,
+  `update_spreadsheet`, ...) from this skill.
+
+## The session: tester and topic
+
+Every collect run starts or extends a **session**: one tester testing one
+topic. The tester and topic are recorded in `test-cases/config.json`, carried
+into every later stage, and shown in the Jira report ("Tested by ... · Topic
+..."). A session can't start without both.
+
+- **Tester**: the person doing the testing, as they want to be named in Jira.
+  Take it from `tester:` or the request. If it's missing, ask, and offer the
+  previous session's tester as the default. Never infer it from the git
+  config, the OS user, or the Jira account.
+- **Topic**: what is being tested, such as a feature area ("Checkout"), a
+  release, or an epic. Take it from `topic:` or the request. If only story
+  keys were given, propose one from their shared epic, component, or summary,
+  and confirm it with the user.
+
+If `config.json` already holds a session with a different tester or topic,
+ask whether to **start a new session** (it replaces the session block; story
+folders stay) or **add** these stories to the current one.
+
+## Scope: what to collect
+
+The scope is any mix of the inputs below, given as arguments or in plain
+language ("everything Anna tests for checkout"):
+
+| Input | Selects |
+| --- | --- |
+| Story keys (`SHOP-123`) | Those stories |
+| `jql:"..."` | The issues the query returns |
+| `tester:<name>` | Sheet rows whose tester column matches |
+| `topic:<topic>` | Sheet rows whose topic column matches, or the sheet tab named after the topic (see `topicSource` below) |
+| A sheet URL | Which sheet to read. Else `sheet` in `config.json`, else ask. The spreadsheet id is the segment after `/d/`, and `#gid=` names the tab. |
+
+How the scope resolves:
+
+- **Filters combine with AND.** `tester:Anna topic:Checkout` means Anna's
+  rows on Checkout, not every row of either.
+- **Tester and topic filter the sheet, not Jira.** A tester is often not the
+  Jira assignee, so never map `tester:` onto assignee, reporter, or any other
+  Jira field. If the sheet has no tester column, tester is recorded for the
+  session but filters nothing. Say so.
+- **The stories come from the selected rows**: the distinct values in their
+  story-key column, plus any keys or JQL results given explicitly. For an
+  explicit key, also take its rows that pass the tester and topic filters.
+- **When topic matches no sheet rows** (no topic column or tab, or no
+  matches), offer a Jira search instead, such as
+  `labels = "<topic>" OR component = "<topic>" OR "Epic Link" = <key>`,
+  adapted to the site's fields. Run it only after the user agrees, and
+  collect its stories without sheet rows.
+- **Matching**: compare tester, topic, and story keys case-insensitively
+  with whitespace trimmed. When nothing matches exactly but near values
+  exist (`Ana` / `Anna`, `checkout` / `Checkout flow`), show them and ask.
+  Never widen the match on your own.
+- **Confirm before collecting.** Show the resolved scope: tester, topic,
+  each story with its summary, status, and number of matched rows, plus any
+  matched rows without a story key. Collect after the user agrees. With more
+  than ten stories, ask first whether the scope is meant to be that wide.
+
+Sub-tasks: when a key or row points at a sub-task or another non-story
+issue, use its parent story instead and say so.
+
+## Steps
+
+1. **Load config.** Read `test-cases/config.json` if it exists: the sheet,
+   the column mapping, and the current session.
+2. **Set up the sheet mapping** if it has none (first time only). Call
+   `get_spreadsheet` for the tab list, then `get_values` on the test-case
+   tab's header row. Propose which column is the story key, case id, title,
+   preconditions, steps, expected result, priority, test data, **tester**,
+   and **topic**, and whether topic comes from a column or from tab names.
+   Get the user's confirmation, then save it.
+3. **Establish the session**: tester and topic, as above.
+4. **Resolve the scope** and confirm it, as above. Read every row of the
+   relevant tabs once, keeping each row's 1-based sheet row number and its
+   tab, then filter locally rather than reading tab by tab per story.
+5. **Collect each story.** Fetch the issue and record: key, URL, summary,
+   issue type, status **and status category** (the report skill uses the
+   status category), project key, description, acceptance criteria,
+   components, labels, fix versions, linked issues (key, link type,
+   summary, status), and the parent epic.
+   - Acceptance criteria may be in a custom field, in a description section
+     ("Acceptance criteria", "AC", "Given/When/Then"), or in a checklist.
+     Look in all three. Copy them **verbatim**, number them `AC1`, `AC2`, ...
+     in the order they appear, and note which field they came from. If you
+     find none, say so explicitly. Do not invent them here.
+6. **Write `test-cases/<KEY>/source.md`** for each story, overwriting any
+   previous one (format below). Copy everything verbatim: no summarizing,
+   rewording, or fixing of typos. The prepare stage interprets. This stage
+   records.
+7. **Save the session** to `test-cases/config.json`.
+8. **Report back** in a few lines: tester, topic, and per story its status,
+   the number of ACs (and where they came from), and the number of rows.
+   Also list anything missing or odd: no ACs, no rows, rows without a story
+   key, rows that reference ACs that don't exist, or a story already Done.
+   Then suggest `/prepare`, which with no argument prepares every story in
+   the session.
+
+## `test-cases/config.json`
+
+```json
+{
+  "sheet": {
+    "spreadsheetId": "<id>",
+    "url": "<full url>",
+    "tabs": ["<tab with test cases>"],
+    "headerRow": 1,
+    "topicSource": "column"
+  },
+  "columns": {
+    "storyKey": "Story",
+    "caseId": "ID",
+    "title": "Title",
+    "preconditions": "Preconditions",
+    "steps": "Steps",
+    "expected": "Expected result",
+    "priority": "Priority",
+    "testData": "Test data",
+    "tester": "Tester",
+    "topic": "Topic"
+  },
+  "session": {
+    "tester": "Anna de Vries",
+    "topic": "Checkout",
+    "scope": { "stories": [], "jql": null, "tester": "Anna de Vries", "topic": "Checkout" },
+    "stories": ["SHOP-123", "SHOP-130"],
+    "startedAt": "<ISO timestamp>",
+    "updatedAt": "<ISO timestamp>"
+  }
+}
+```
+
+- `topicSource`: `"column"` (the `topic` column), `"tab"` (one tab per
+  topic, matched by tab name, and `tabs` then lists all candidate tabs), or
+  `null` (topic doesn't filter the sheet).
+- Map a column to `null` when the sheet doesn't have it. Keep header names
+  exactly as they appear in the sheet.
+- `session.scope` records what was asked for. `session.stories` records
+  what it resolved to. Later stages use `session.stories` when they get no
+  story keys.
+- This file is git-ignored with the rest of `test-cases/`. It holds the
+  tester's name and the sheet id, so keep it out of the public repo.
+
+## `source.md` format
+
+```markdown
+# <KEY>: <summary>
+
+- URL: <url>
+- Type: <issue type> · Status: <status> (category: <To Do|In Progress|Done>)
+- Project: <project key> · Epic: <key or none> · Components: <...> · Labels: <...> · Fix versions: <...>
+- Session: tester <tester> · topic <topic>
+- Collected: <ISO timestamp>
+- Sheet: <url>, tab "<tab>", rows <n, m, ...> (filters: <tester/topic filters applied, or none>)
+
+## Description
+
+<verbatim>
+
+## Acceptance criteria (source: <field name | description section | checklist | none found>)
+
+- AC1: <verbatim>
+- AC2: <verbatim>
+
+## Linked issues
+
+| Key | Link type | Summary | Status |
+| --- | --- | --- | --- |
+
+## Sheet rows
+
+| Tab | Row | <header 1> | <header 2> | ... |
+| --- | --- | --- | --- | --- |
+```

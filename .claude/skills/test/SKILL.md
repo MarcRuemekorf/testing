@@ -1,12 +1,17 @@
 ---
-name: run-e2e-tests
-description: Writes e2e tests for the automatable cases in test-cases/<STORY-KEY>/cases.json, runs them with the e2e CLI, separates real app defects from test-authoring mistakes and environment problems, and records per-case results in test-cases/<STORY-KEY>/results.json. Use after prepare-test-cases, or when asked to create, run, or rerun the e2e tests for a Jira story.
-argument-hint: <STORY-KEY> [--rerun-failed]
+name: test
+description: Writes e2e tests for the automatable cases in test-cases/<STORY-KEY>/cases.json, runs them with the e2e CLI, separates real app defects from test-authoring mistakes and environment problems, and records per-case results in test-cases/<STORY-KEY>/results.json. Use after prepare, or when asked to create, run, or rerun the e2e tests for a Jira story or the current test session.
+argument-hint: "[STORY-KEY...] [--rerun-failed]"
 ---
 
 # Run e2e tests
 
-Third stage of the testing pipeline (collect → prepare → **run** → report).
+Third stage of the testing pipeline (collect → prepare → **test** → report).
+
+**Which stories**: the keys given as arguments. With none, use every story
+in `session.stories` from `test-cases/config.json` that has a `cases.json`.
+Name the session's tester and topic, and list any session story without a
+`cases.json` (it needs `/prepare` first). With no keys and no session, ask.
 
 **Read the e2e skill first**: `.claude/skills/e2e/SKILL.md`, then the
 reference for the job (`writing-tests`, `agent`, `running`, `debugging`).
@@ -39,7 +44,10 @@ Jira cases.
 
 - One file per story: `tests/<key-lowercase>.e2e.ts` (for example
   `tests/shop-123.e2e.ts`).
-- One top-level `describe('<KEY> <story summary>', { tags: ['<KEY>'] }, ...)`.
+- One top-level `describe('<KEY> <story summary>', { tags: ['<KEY>', 'topic-<topic slug>'] }, ...)`.
+  The topic slug is the session topic from `cases.json`, lowercased, with
+  spaces as hyphens (`topic-checkout-flow`). Tags can't contain commas, so
+  drop them. `npx e2e run --tag topic-<slug>` then runs a whole topic.
 - One `test` per case where `automation` is `"e2e"`. The title **starts
   with the case id**: `'<case id>: <case title>'`. The results mapping
   below depends on this prefix, so never change it.
@@ -60,6 +68,10 @@ Jira cases.
 ```bash
 npx e2e run tests/<key>.e2e.ts
 ```
+
+For several stories, pass all their files in one run
+(`npx e2e run tests/shop-123.e2e.ts tests/shop-130.e2e.ts`), then split
+`.e2e/report.json` into one `results.json` per story by file.
 
 While fixing a single test, use `npx e2e run tests/<key>.e2e.ts:<line>` with
 the rerun flags from the e2e skill. Use `--rerun-failed` (this skill's
@@ -99,6 +111,7 @@ Every case in `cases.json` appears exactly once in `results.json`.
 ```json
 {
   "story": { "key": "SHOP-123", "url": "...", "statusCategory": "In Progress" },
+  "session": { "tester": "Anna de Vries", "topic": "Checkout" },
   "runAt": "<ISO timestamp>",
   "command": "npx e2e run tests/shop-123.e2e.ts",
   "environment": { "appUrl": "https://staging.example.com", "e2eVersion": "0.25.0", "browser": "chromium" },
@@ -130,7 +143,10 @@ Every case in `cases.json` appears exactly once in `results.json`.
 `environment` failures produces no `results.json` until the environment is
 fixed.
 
-Finish with a short summary: passed, failed (app defects, uncertain ones
-marked), flaky, not automated. List each app defect with its case id and a
-one-line actual-versus-expected. If there are app defects, suggest
-`/report-to-jira <KEY>`.
+`session` is copied from `cases.json`.
+
+Finish with a short summary per story: passed, failed (app defects, with
+uncertain ones marked), flaky, not automated. List each app defect with its
+case id and a one-line actual-versus-expected. If there are app defects,
+suggest `/report`, which with no argument reports every story in the
+session.
