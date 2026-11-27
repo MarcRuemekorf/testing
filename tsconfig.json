@@ -1,0 +1,16 @@
+{
+  // Editor completions and type checking only; e2e compiles the config and tests itself.
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "ESNext",
+    // Matches e2e's loader: extensionless relative imports resolve to .ts files.
+    "moduleResolution": "Bundler",
+    "types": ["node"],
+    "strict": true,
+    "noEmit": true,
+    "skipLibCheck": true,
+    "isolatedModules": true,
+    "verbatimModuleSyntax": true
+  },
+  "include": ["e2e.config.ts", "tests/**/*.ts"]
+}
