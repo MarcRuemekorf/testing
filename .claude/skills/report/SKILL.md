@@ -36,7 +36,12 @@ It reads `test-cases/<KEY>/results.json` and `cases.json`.
 
 It has two outputs, drafted together and confirmed once:
 
-- **Jira**: app defects only, as a story comment or new Bugs (sections 1 to 4).
+- **Jira**: by default, app defects only, as a story comment or new Bugs
+  (sections 1 to 4). When `test-cases/context.md` has a `## Jira`
+  section, that section decides what goes to Jira for each sheet state
+  instead (for example a comment on every pass, and always a linked Bug on
+  a failure). It replaces sections 1 and 2 for Jira. Sections 3 to 6 still
+  apply.
 - **The Google Sheet**: every result, recorded the way `test-cases/context.md`
   says (section 4b).
 
@@ -51,7 +56,10 @@ If `results.json` is missing, say so and stop.
 - **For Jira**: only cases with `classification: "app-defect"`. Never
   report `test-defect`, `environment`, `passed`, `skipped`, or
   `not-automated` cases to Jira. With no app defects, Jira gets nothing,
-  but the sheet is still recorded.
+  but the sheet is still recorded. When `context.md` has a `## Jira`
+  section, select by sheet state per that section instead. On a ticket
+  sheet, that is the ticket's combined `row.sheetState`. Never post
+  `test-defect` cases, whatever the section says.
 - **For the sheet**: every case in `results.json`, each with its
   `sheetState`.
 
@@ -164,10 +172,16 @@ confirmed by the user in setup. Where it says nothing, ask rather than
 invent a convention.
 
 - **Target cells**: each case's `sheetTab` and `sheetRow`, with the result
-  columns from `columns.result` in `config.json`, or a new row in the log
-  tab if `context.md` says results are appended. A case without a sheet row
-  (`origin: "ac-derived"`) is never added to the test-case tab on its own
+  columns from that tab's `columns.result` in `config.json`
+  (`sheet.tabs[]`), or a new row in the log tab if `context.md` says
+  results are appended. A case without a sheet row (`origin: "ac-derived"`
+  on a case sheet) is never added to the test-case tab on its own
   initiative: list these cases and ask whether to add rows for them.
+- **Ticket sheets** (`rowModel: "ticket"`): write one result per ticket,
+  from `row` in `results.json`, not one per case. When `row` is `null`
+  (nothing was automated), leave the row unchanged.
+- **Never write** a column in the tab's `neverWrite` list. Never write
+  outside the result columns.
 - **Values**: the `sheetState`, then the other fields in the formats
   `context.md` gives. Write the tester as recorded in the session, and
   defect references with the Jira keys from this report. A Bug drafted but
@@ -175,7 +189,9 @@ invent a convention.
   fill it in after posting.
 - **Current content**: read the target cells now. A cell that already holds
   a value is shown in the draft as `old → new`, so overwriting is a
-  visible choice.
+  visible choice. For a cell with existing text, follow `context.md`'s
+  rule (for example "add the note after it as an update; replace only with
+  explicit permission"). Without such a rule, ask.
 - **Instructions it can't follow**: from the "Not followed automatically"
   section of `context.md`. Add them to the draft as reminders for the
   tester.

@@ -149,9 +149,23 @@ fixed, except when the user chooses to record them as blocked (below).
 
 `session` is copied from `cases.json`.
 
+For every `app-defect`, also record `breaksAcceptance`: `true` when the
+behaviour contradicts an acceptance criterion, `false` for a smaller issue
+that doesn't block acceptance. Some sheets record these differently (for
+example Failed versus Passed with remarks). Behaviour that the story's
+context lists as an open decision is never an `app-defect`. Note it in
+`notes` instead.
+
 Give every case a `sheetState`: the sheet state that `test-cases/context.md`
 maps its outcome to (`passed`, `app-defect`, `flaky`, `not-automated`, or
-`skipped`), spelled exactly as the allowed values list it. A
+`skipped`), spelled exactly as the allowed values list it.
+
+On a ticket sheet (`rowModel: "ticket"`), the row records one state for the
+whole ticket. Add a top-level
+`row: { "sheetTab", "sheetRow", "sheetState", "basis": [<case ids that decided it>] }`,
+combining the cases as `context.md` says (for example "the worst result
+counts"). When no case of the ticket was automated, set `row` to `null`,
+which leaves the row unchanged. A
 `test-defect` never remains in the final results, because it gets fixed and
 rerun. If an outcome has no mapping, stop and ask, then suggest adding the
 mapping with `/setup`.

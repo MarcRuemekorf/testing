@@ -106,12 +106,17 @@ issue, use its parent story instead and say so.
    for this sheet yet: follow the setup skill (`.claude/skills/setup/SKILL.md`)
    first, then continue here. If a sheet URL was given that differs from
    `config.json`, that is a new sheet: run setup for it too.
+   - If `jira.cloudId` is `null` (the site is pending), stop. Tell the user
+     to sign in to `jira.server` with `/mcp` and run `/setup` again to
+     verify the site. Never collect against an unverified site.
 2. **Check the instructions are current.** Re-read every range in
-   `instructions.ranges` the way setup read it (cell text, notes, dropdown
-   values, colour rules). Compare the result with
-   `test-cases/instructions-snapshot.md` exactly, not by meaning: write the
-   new reading to a temporary file in the session scratchpad, and `diff` it
-   against the snapshot.
+   `instructions.ranges`, plus the header rows, dropdowns, and colour
+   rules, the way setup read them. Build the new reading with the same
+   mechanical procedure as setup's snapshot: save each response to its own
+   file in the session scratchpad, and assemble it with the same Python and
+   the same `json.dump` settings. Never retype the content. Then `diff` the
+   new file against `test-cases/instructions-snapshot.json`, exactly, not
+   by meaning.
    - Unchanged: say so in one line and continue.
    - Changed: show the diff and which rules in `context.md` it affects.
      Then follow the setup skill's update flow to re-confirm the rules
@@ -121,6 +126,14 @@ issue, use its parent story instead and say so.
 4. **Resolve the scope** and confirm it, as above. Read every row of the
    relevant tabs once, keeping each row's 1-based sheet row number and its
    tab, then filter locally rather than reading tab by tab per story.
+   - Each tab has its own column mapping (`sheet.tabs[].columns`). Use the
+     mapping of the tab a row comes from.
+   - Leave out rows that `skip` marks as not to test, and rows the
+     context's ground rules exclude (such as tickets on hold). List them
+     in the scope summary as skipped, with the reason.
+   - With `rowModel: "ticket"`, each row is a story: the row's key is the
+     story, and its cases come from the story's acceptance criteria in
+     prepare.
 5. **Collect each story.** Fetch the issue and record: key, URL, summary,
    issue type, status **and status category** (the report skill uses the
    status category), project key, description, acceptance criteria,
@@ -132,7 +145,9 @@ issue, use its parent story instead and say so.
      in the order they appear, and note which field they came from. If you
      find none, say so explicitly. Do not invent them here.
 6. **Write `test-cases/<KEY>/source.md`** for each story, overwriting any
-   previous one (format below). Copy everything verbatim: no summarizing,
+   previous one (format below). When `sheet.contextTabs` exist, read each
+   context tab once and add the entry matching the story's topic (for
+   example its session charter) under "Context", verbatim. Copy everything verbatim: no summarizing,
    rewording, or fixing of typos. The prepare stage interprets. This stage
    records.
 7. **Save the session** to `test-cases/config.json`.
@@ -145,13 +160,14 @@ issue, use its parent story instead and say so.
 
 ## `test-cases/config.json`
 
-Setup writes `sheet`, `columns`, and `instructions` (see the setup skill).
-This skill reads them and only writes the `session` block:
+Setup writes `jira`, `sheet` (with per-tab `columns`), and `instructions`
+(see the setup skill). This skill reads them and only writes the `session`
+block:
 
 ```json
 {
+  "jira": { "...": "from setup" },
   "sheet": { "...": "from setup" },
-  "columns": { "...": "from setup" },
   "instructions": { "...": "from setup" },
   "session": {
     "tester": "Anna de Vries",
@@ -203,4 +219,8 @@ This skill reads them and only writes the `session` block:
 
 | Tab | Row | <header 1> | <header 2> | ... |
 | --- | --- | --- | --- | --- |
+
+## Context (from <context tab>, entry <topic>)
+
+<the matching entry, verbatim, one line per column: "<header>: <value>">
 ```

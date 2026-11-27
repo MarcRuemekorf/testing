@@ -12,7 +12,7 @@ about the sheet, so the other stages only need a story, tester, and topic:
 - `test-cases/config.json`: where things are (the Jira site and its MCP
   server, the sheet, its tabs, the column mapping, the instruction ranges)
 - `test-cases/context.md`: the confirmed rules for recording results
-- `test-cases/instructions-snapshot.md`: the instructions verbatim, as
+- `test-cases/instructions-snapshot.json`: the instructions verbatim, as
   captured, which collect compares against on every run to detect changes
 
 All three are git-ignored with the rest of `test-cases/`.
@@ -41,7 +41,7 @@ The claude.ai Google Sheets connector. If its tools are deferred, load
 ## Steps
 
 1. **Load what exists**: `test-cases/config.json`, `context.md`, and
-   `instructions-snapshot.md`. If they exist, this is an **update**: show
+   `instructions-snapshot.json`. If they exist, this is an **update**: show
    what changes compared to the current rules, rather than starting over.
 2. **The sheet**: a URL argument, else `sheet` in `config.json`, else ask.
    List its tabs with their ids.
@@ -51,9 +51,11 @@ The claude.ai Google Sheets connector. If its tools are deferred, load
    `getAccessibleAtlassianResources` to list the sites it can reach.
    - Exactly one site, and it's the expected one: record it.
    - Several sites: ask which one, and record that one.
-   - The server needs authentication: stop and tell the user to run `/mcp`
-     and sign in to it, choosing that company's site on Atlassian's
-     consent screen.
+   - The server needs authentication: tell the user to run `/mcp` and sign
+     in to it, choosing that company's site on Atlassian's consent screen.
+     The other steps can go on. Save `jira` with `cloudId: null` and a
+     `status` saying it's pending. Collect refuses to start until a later
+     setup run has verified the site and recorded its `cloudId`.
    - No server for this company: stop and give the user the command to add
      one: `claude mcp add --scope local --transport http atlassian-<company> https://mcp.atlassian.com/v2/mcp`.
      Then they sign in with `/mcp` in a new session.
@@ -69,12 +71,27 @@ The claude.ai Google Sheets connector. If its tools are deferred, load
    - Read every instruction range with `get_values`, and the header row of
      the test-case tabs with notes, dropdowns, and colour rules.
    - Keep the text **verbatim**. Don't summarize it here.
-5. **The column mapping**: from the test-case tab's header row, propose
-   which column is the story key, case id, title, preconditions, steps,
-   expected result, priority, test data, tester, and topic, and whether
-   topic comes from a column or from tab names. Add the **result columns**
-   the instructions name (state, date, tester, notes, defect reference,
-   environment, and so on).
+   - **Watch only what instructs.** Leave out cells the team changes day
+     to day (assignments, planned dates, status, counts, ticket lists),
+     even inside an instruction tab. Otherwise collect reports "changed"
+     every morning. Narrow the ranges to the instruction columns.
+   - **Context tabs**: tabs that describe how to test per topic or session
+     (charters, test-data lists). Record them in `sheet.contextTabs` with
+     the column that links them to a row's topic. Watch their instruction
+     columns too. Prepare and test use the matching entry.
+5. **The column mapping**, per test-case tab, since tabs can have
+   different headers. From each tab's header row, propose which column is
+   the story key, case id, title, preconditions, steps, expected result,
+   priority, test data, tester, and topic, and whether topic comes from a
+   column or from tab names. Add the **result columns** the instructions
+   name (state, date, tester, notes, defect reference, environment, and so
+   on). Also record:
+   - `rowModel`: `"case"` when a row is one test case, `"ticket"` when a
+     row is one Jira ticket whose cases come from its acceptance criteria.
+   - `skip`: a column and value that mark rows not to test (for example
+     an Action column whose value isn't "Test").
+   - `neverWrite`: columns the pipeline must never write, such as a column
+     that mirrors Jira status.
 6. **Derive the rules** into `context.md` (format below). For each rule,
    note the instruction it comes from, quoted in short. Where the
    instructions are silent or ambiguous, propose a rule and **mark it
@@ -97,15 +114,27 @@ The claude.ai Google Sheets connector. If its tools are deferred, load
    - **Not automatable**: instructions the pipeline can't follow (for
      example "attach a screen recording" or "get sign-off from the PO").
      List them, so report can remind the tester instead of pretending.
+   - **Jira per state**: if the instructions say what to post in Jira for
+     a result (a comment on a pass, always a linked Bug on a failure, a Low
+     Bug for remarks, ...), write them as a `## Jira` section. Report then
+     follows that section instead of its default comment-or-Bug routing.
+   - **One row, several cases** (`rowModel: "ticket"`): how case results
+     combine into the row's one state, such as "the worst result counts".
 7. **Confirm**: show the Jira server and site, the column mapping, and the rules, with the
    `(proposed)` ones highlighted, and let the user correct them. Write the
    files only after the user agrees.
 8. **Save**:
-   - `config.json`: `jira`, `sheet`, `columns`, and `instructions` (shape below).
-     Keep an existing `session` block as it is.
-   - `instructions-snapshot.md`: every instruction range verbatim, one
-     section per range, headed with the tab and A1 range, including the
-     notes, dropdown values, and colour rules that were read.
+   - `config.json`: `jira`, `sheet` (with per-tab `columns`), and
+     `instructions` (shape below). Keep an existing `session` block as it
+     is.
+   - `instructions-snapshot.json`: built mechanically, never retyped by
+     hand, so collect can rebuild the same file and compare it exactly.
+     Save each `get_values` response exactly as returned to its own JSON
+     file in the session scratchpad. Then build the snapshot with Python:
+     `{"ranges": {<range>: <values>}, "meta": {"headers": ..., "dropdowns": ...,
+     "conditionalFormats": [{"range", "condition", "value"}]}}`, written
+     with `json.dump(..., ensure_ascii=False, indent=1, sort_keys=True)`
+     and a trailing newline.
    - `context.md`: the confirmed rules, with `(proposed)` markers removed
      from the rules the user accepted.
 9. Suggest `/collect` next.
@@ -122,25 +151,35 @@ The claude.ai Google Sheets connector. If its tools are deferred, load
   "sheet": {
     "spreadsheetId": "<id>",
     "url": "<full url>",
-    "tabs": [{ "title": "Test cases", "sheetId": 0 }],
     "headerRow": 1,
-    "topicSource": "column"
-  },
-  "columns": {
-    "storyKey": "Story",
-    "caseId": "ID",
-    "title": "Title",
-    "preconditions": "Preconditions",
-    "steps": "Steps",
-    "expected": "Expected result",
-    "priority": "Priority",
-    "testData": "Test data",
-    "tester": "Tester",
-    "topic": "Topic",
-    "result": { "state": "Status", "date": "Tested on", "tester": "Tested by", "notes": "Notes", "defect": "Bug" }
+    "topicSource": "column",
+    "rowModel": "case",
+    "tabs": [
+      {
+        "title": "Test cases",
+        "sheetId": 0,
+        "columns": {
+          "storyKey": "Story",
+          "caseId": "ID",
+          "title": "Title",
+          "preconditions": "Preconditions",
+          "steps": "Steps",
+          "expected": "Expected result",
+          "priority": "Priority",
+          "testData": "Test data",
+          "tester": "Tester",
+          "topic": "Topic",
+          "skip": { "column": "Action", "testWhen": "Test" },
+          "result": { "state": "Status", "date": "Tested on", "tester": "Tested by", "notes": "Notes", "defect": "Bug" },
+          "neverWrite": ["Jira status"]
+        }
+      }
+    ],
+    "contextTabs": [{ "title": "Charters", "sheetId": 1, "keyColumn": "Topic" }]
   },
   "instructions": {
-    "ranges": ["'How to test'!A1:F60", "'Test cases'!A1:Z1"],
+    "ranges": ["'How to test'!A1:F60", "'Charters'!A1:H30"],
+    "snapshot": "test-cases/instructions-snapshot.json",
     "capturedAt": "<ISO timestamp>"
   }
 }
@@ -173,6 +212,11 @@ Allowed values: <exact list, from the dropdown on '<tab>'!<col>>
 - Fields: <column>: <what goes in it, and in which format>
 - Defect reference: <format>
 - Formatting: <per state, or "value only, the colour rule on <range> colours it">
+- Existing text in a cell: <append as an update | replace only with explicit permission>
+
+## Jira (only when the instructions define it; replaces report's default routing)
+
+- <state>: <comment on the ticket | linked Bug, priority ... | nothing>, with <required content>
 
 ## Not followed automatically
 

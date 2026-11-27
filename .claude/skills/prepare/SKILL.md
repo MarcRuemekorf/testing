@@ -26,6 +26,21 @@ QA wants it checked. Both feed the plan.
    vocabulary: priority scale, state names, instructions on writing cases),
    and, if it exists, the current `cases.json`. Where `context.md` says how
    the sheet defines something, follow it over the defaults below.
+   - The "Context" section of `source.md` (such as the session charter)
+     supplies preconditions, test data, variants to walk, and checks. Use
+     it to fill those fields. Where it disagrees with the acceptance
+     criteria, follow `context.md` (typically: the ticket's acceptance
+     criteria win).
+   - Points the context lists as open decisions are not expected results.
+     Leave them out of `expected`, and mention them in `openQuestions`.
+   - **Ticket rows** (`rowModel: "ticket"` in `config.json`): the sheet row
+     is the ticket, not a case. Skip step 2. In step 3, every case comes
+     from the acceptance criteria (`origin: "ac-derived"`), and every case
+     gets the ticket row's `sheetTab` and `sheetRow`, so report records
+     the combined result there. A row's "how to test" column (if mapped)
+     guides the approach. With no acceptance criteria, propose cases from
+     the summary and the context, mark each `(proposed)` in its title, and
+     ask the user before saving.
 2. **Turn each sheet row into a case.**
    - `id`: the sheet's case id if it has one, else `<KEY>-TC<nn>` (two digits,
      in sheet order).
@@ -113,6 +128,7 @@ QA wants it checked. Both feed the plan.
 `origin` is `"sheet"` or `"ac-derived"`. `sheetTab` and `sheetRow` (1-based)
 say where the case lives in the sheet, and report records results there.
 Both are `null` for
-ac-derived cases. `priority` is `high`, `medium`, or `low` (map the sheet's
+ac-derived cases on a case sheet. On a ticket sheet (`rowModel: "ticket"`),
+every case carries the ticket row's tab and row. `priority` is `high`, `medium`, or `low` (map the sheet's
 own scale and note the mapping in `openQuestions` the first time). `startPath`
 is the app path the case starts on, or `null` if unknown.

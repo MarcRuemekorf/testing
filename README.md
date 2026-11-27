@@ -35,7 +35,7 @@ the Jira report credits the session's tester and topic.
 
 | Stage | Reads | Writes |
 | --- | --- | --- |
-| `/setup [sheet-url] [tabs...]` (once) | The sheet's tabs, header row, and recording instructions | The column mapping in `config.json`, the rules in `context.md`, and the instructions in `instructions-snapshot.md` |
+| `/setup [sheet-url] [tabs...]` (once) | The sheet's tabs, header row, and recording instructions | The column mapping in `config.json`, the rules in `context.md`, and the instructions in `instructions-snapshot.json` |
 | `/collect [scope]` | The Jira stories in scope (description, acceptance criteria, status, links) and the matching sheet rows | The session in `config.json`, and `source.md` per story, a verbatim snapshot |
 | `/prepare [KEY...]` | `source.md` | `cases.json`, the reviewed test plan |
 | `/test [KEY...]` | `cases.json` | `tests/<key>.e2e.ts` and `results.json` |
@@ -54,6 +54,15 @@ itself: dropdown values, colour rules, and cell notes. It then proposes:
   colours, and how a Jira defect is referenced
 - which instructions the pipeline can't follow automatically, so report
   reminds the tester of them
+- what to post in Jira per result, if the sheet says so. That replaces
+  report's default comment-or-Bug routing.
+
+It handles both kinds of test sheet: one row per test case, and one row per
+Jira ticket, where the cases come from the ticket's acceptance criteria and
+results are combined into the ticket's row. Tabs can have their own column
+mapping. Context tabs, such as per-session charters with test data and
+variants, feed `/prepare` and `/test`. Only instruction content is watched,
+not the columns the team updates daily.
 
 Rules the instructions don't settle are marked as proposals. After you
 confirm, the rules are saved to `test-cases/context.md`, and every later
