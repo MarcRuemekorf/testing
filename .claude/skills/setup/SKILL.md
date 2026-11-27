@@ -14,10 +14,8 @@ a topic:
   server, the sheet, its tabs, the column mapping, the instruction ranges)
   and the tester
 - `test-cases/context.md`: the confirmed rules for recording results
-- `test-cases/instructions-snapshot.json`: the instructions verbatim, as
-  captured, which collect compares against on every run to detect changes
 
-All three are git-ignored with the rest of `test-cases/`.
+Both are git-ignored with the rest of `test-cases/`.
 
 This skill only **reads** the sheet. Results are written later, by report,
 after the user confirms.
@@ -42,8 +40,8 @@ The claude.ai Google Sheets connector. If its tools are deferred, load
 
 ## Steps
 
-1. **Load what exists**: `test-cases/config.json`, `context.md`, and
-   `instructions-snapshot.json`. If they exist, this is an **update**: show
+1. **Load what exists**: `test-cases/config.json` and `context.md`. If
+   they exist, this is an **update**: show
    what changes compared to the current rules, rather than starting over.
 2. **The sheet**: a URL argument, else `sheet` in `config.json`, else ask.
    List its tabs with their ids.
@@ -75,8 +73,9 @@ The claude.ai Google Sheets connector. If its tools are deferred, load
    - Keep the text **verbatim**. Don't summarize it here.
    - **Watch only what instructs.** Leave out cells the team changes day
      to day (assignments, planned dates, status, counts, ticket lists),
-     even inside an instruction tab. Otherwise collect reports "changed"
-     every morning. Narrow the ranges to the instruction columns.
+     even inside an instruction tab. Report re-reads these ranges before
+     every run to check the rules are current, and day-to-day noise would
+     make every run look changed. Narrow the ranges to the instruction columns.
    - **Context tabs**: tabs that describe how to test per topic or session
      (charters, test-data lists). Record them in `sheet.contextTabs` with
      the column that links them to a row's topic. Watch their instruction
@@ -137,14 +136,6 @@ The claude.ai Google Sheets connector. If its tools are deferred, load
    - `config.json`: `jira`, `tester`, `sheet` (with per-tab `columns`),
      and `instructions` (shape below). Keep an existing `session` block as it
      is.
-   - `instructions-snapshot.json`: built mechanically, never retyped by
-     hand, so collect can rebuild the same file and compare it exactly.
-     Save each `get_values` response exactly as returned to its own JSON
-     file in the session scratchpad. Then build the snapshot with Python:
-     `{"ranges": {<range>: <values>}, "meta": {"headers": ..., "dropdowns": ...,
-     "conditionalFormats": [{"range", "condition", "value"}]}}`, written
-     with `json.dump(..., ensure_ascii=False, indent=1, sort_keys=True)`
-     and a trailing newline.
    - `context.md`: the confirmed rules, with `(proposed)` markers removed
      from the rules the user accepted.
 10. Suggest `/collect` next.
@@ -190,8 +181,7 @@ The claude.ai Google Sheets connector. If its tools are deferred, load
   },
   "instructions": {
     "ranges": ["'How to test'!A1:F60", "'Charters'!A1:H30"],
-    "snapshot": "test-cases/instructions-snapshot.json",
-    "capturedAt": "<ISO timestamp>"
+    "confirmedAt": "<ISO timestamp>"
   }
 }
 ```

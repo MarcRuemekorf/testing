@@ -51,6 +51,27 @@ Posting to Jira and writing to the sheet are both visible to the whole team
 and can't be fully undone. **Draft first. Write only after the user
 explicitly confirms the drafts.**
 
+## 0. Check the rules are current
+
+`context.md` holds the rules the user confirmed at setup. The sheet's team
+can change its instructions since then, so check them before drafting
+anything:
+
+- Re-read every range in `instructions.ranges` of `config.json`, the
+  header rows of the test-case tabs, the dropdown on each state column,
+  and the conditional formats of those tabs.
+- Compare them **by meaning** with `context.md`: the allowed states and
+  what each means, which columns to fill and how, date and note formats,
+  defect references, what goes to Jira per state, formatting, and the
+  writable columns. Also check that every header the column mapping uses
+  still exists.
+- **Same meaning** (wording, typos, layout): say so in one line and go on.
+- **Different meaning**, or a mapped header that is gone: stop before
+  drafting. Show what changed, quoted from the sheet, and which rules in
+  `context.md` it affects, and ask the user to run `/setup` to re-confirm
+  them. Never draft or write with rules the user hasn't confirmed against
+  the current instructions.
+
 ## 1. Select findings
 
 If `results.json` is missing, say so and stop.

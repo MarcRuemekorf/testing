@@ -1,6 +1,6 @@
 ---
 name: collect
-description: Starts a test session on a topic for the tester recorded at setup, checks that the sheet's recording instructions haven't changed since setup, and collects its raw inputs - Jira stories (description, acceptance criteria, status, links) from the local Atlassian MCP server and test-case rows from a Google Sheet - saving them verbatim to test-cases/<STORY-KEY>/source.md and the session to test-cases/config.json. The scope is dynamic - any mix of story keys, JQL, and topic. Use when asked to collect, fetch, or gather test cases or acceptance criteria, for stories or a topic, or as the first step before prepare.
+description: Starts a test session on a topic for the tester recorded at setup, and collects its raw inputs - Jira stories (description, acceptance criteria, status, links) from the local Atlassian MCP server and test-case rows from a Google Sheet - saving them verbatim to test-cases/<STORY-KEY>/source.md and the session to test-cases/config.json. The scope is dynamic - any mix of story keys, JQL, and topic. Use when asked to collect, fetch, or gather test cases or acceptance criteria, for stories or a topic, or as the first step before prepare.
 argument-hint: "[STORY-KEY...] [jql:\"...\"] [topic:<topic>] [sheet-url]"
 ---
 
@@ -124,21 +124,8 @@ issue, use its parent story instead and say so.
    - If `jira.cloudId` is `null` (the site is pending), stop. Tell the user
      to sign in to `jira.server` with `/mcp` and run `/setup` again to
      verify the site. Never collect against an unverified site.
-2. **Check the instructions are current.** Re-read every range in
-   `instructions.ranges`, plus the header rows, dropdowns, and colour
-   rules, the way setup read them. Build the new reading with the same
-   mechanical procedure as setup's snapshot: save each response to its own
-   file in the session scratchpad, and assemble it with the same Python and
-   the same `json.dump` settings. Never retype the content. Then `diff` the
-   new file against `test-cases/instructions-snapshot.json`, exactly, not
-   by meaning.
-   - Unchanged: say so in one line and continue.
-   - Changed: show the diff and which rules in `context.md` it affects.
-     Then follow the setup skill's update flow to re-confirm the rules
-     before collecting. Never continue with rules the user hasn't seen
-     against the changed instructions.
-3. **Establish the session**: tester and topic, as above.
-4. **Resolve the scope** and confirm it, as above. Read every row of the
+2. **Establish the session**: tester and topic, as above.
+3. **Resolve the scope** and confirm it, as above. Read every row of the
    relevant tabs once, keeping each row's 1-based sheet row number and its
    tab, then filter locally rather than reading tab by tab per story.
    - Each tab has its own column mapping (`sheet.tabs[].columns`). Use the
@@ -149,7 +136,7 @@ issue, use its parent story instead and say so.
    - With `rowModel: "ticket"`, each row is a story: the row's key is the
      story, and its cases come from the story's acceptance criteria in
      prepare.
-5. **Collect each story.** Fetch the issue and record: key, URL, summary,
+4. **Collect each story.** Fetch the issue and record: key, URL, summary,
    issue type, status **and status category** (the report skill uses the
    status category), project key, description, acceptance criteria,
    components, labels, fix versions, linked issues (key, link type,
@@ -159,14 +146,14 @@ issue, use its parent story instead and say so.
      Look in all three. Copy them **verbatim**, number them `AC1`, `AC2`, ...
      in the order they appear, and note which field they came from. If you
      find none, say so explicitly. Do not invent them here.
-6. **Write `test-cases/<KEY>/source.md`** for each story, overwriting any
+5. **Write `test-cases/<KEY>/source.md`** for each story, overwriting any
    previous one (format below). When `sheet.contextTabs` exist, read each
    context tab once and add the entry matching the story's topic (for
    example its session charter) under "Context", verbatim. Copy everything verbatim: no summarizing,
    rewording, or fixing of typos. The prepare stage interprets. This stage
    records.
-7. **Save the session** to `test-cases/config.json`.
-8. **Report back** in a few lines: tester, topic, and per story its status,
+6. **Save the session** to `test-cases/config.json`.
+7. **Report back** in a few lines: tester, topic, and per story its status,
    the number of ACs (and where they came from), and the number of rows.
    Repeat the sheet to-dos: rows still missing the tester's name, and
    the rows left out because they are assigned to someone else, with the
