@@ -1,0 +1,136 @@
+---
+name: run-e2e-tests
+description: Writes e2e tests for the automatable cases in test-cases/<STORY-KEY>/cases.json, runs them with the e2e CLI, separates real app defects from test-authoring mistakes and environment problems, and records per-case results in test-cases/<STORY-KEY>/results.json. Use after prepare-test-cases, or when asked to create, run, or rerun the e2e tests for a Jira story.
+argument-hint: <STORY-KEY> [--rerun-failed]
+---
+
+# Run e2e tests
+
+Third stage of the testing pipeline (collect → prepare → **run** → report).
+
+**Read the e2e skill first**: `.claude/skills/e2e/SKILL.md`, then the
+reference for the job (`writing-tests`, `agent`, `running`, `debugging`).
+Prefer `npx e2e guide <topic>`, which prints the installed version. Its
+rules (test structure, one goal per `agent.act`, a verifying check after
+every goal, no sleeps, secrets via `credentials` and `secrets`) apply to
+every test this skill writes. This skill adds the mapping to and from the
+Jira cases.
+
+## Before writing tests
+
+1. Read `test-cases/<KEY>/cases.json`. If its `openQuestions` affect a case,
+   raise them first. Don't guess past them.
+2. Check the environment and **stop and tell the user** if something is
+   missing. These are setup problems, not test results:
+   - The app target in `e2e.config.ts`: `APP_URL` or the configured URL must
+     reach the app under test. Ask which environment (local, staging, ...)
+     if it's unclear.
+   - A model for `agent.*` steps: the config uses the Vercel AI Gateway and
+     needs `AI_GATEWAY_API_KEY`. Without a model, only exact `screen` and
+     `expect` steps can run. Say so, and don't silently drop agent steps.
+   - Credentials or secrets named in `testData`: declare them in
+     `e2e.config.ts` under `credentials` and `secrets`, read from environment
+     variables, and ask the user to set those variables. Never write a
+     secret into a test file, `cases.json`, or `results.json`.
+3. `npx e2e doctor` checks the setup. Fix what it reports before writing
+   tests.
+
+## Writing the tests
+
+- One file per story: `tests/<key-lowercase>.e2e.ts` (for example
+  `tests/shop-123.e2e.ts`).
+- One top-level `describe('<KEY> <story summary>', { tags: ['<KEY>'] }, ...)`.
+- One `test` per case where `automation` is `"e2e"`. The title **starts
+  with the case id**: `'<case id>: <case title>'`. The results mapping
+  below depends on this prefix, so never change it.
+- Tag each test with its AC refs and priority:
+  `{ tags: ['AC1', 'priority-high'] }`.
+- Arrange: reach the case's `preconditions` and `startPath` (a saved
+  session, not the sign-in form, as the e2e skill describes). Act: the
+  case's `steps`, one `agent.act` goal per step, or exact `screen` lines for
+  exact values. Assert: every entry in `expected`, at the end, with locator
+  assertions where a stable label or test id exists, else `agent.assert`.
+- Manual cases get no test. Record them as `not-automated`.
+- With the `e2e` MCP server connected (`.mcp.json`), walk each flow live
+  while writing its test, as the e2e skill's workflow describes, instead of
+  guessing names from memory.
+
+## Running
+
+```bash
+npx e2e run tests/<key>.e2e.ts
+```
+
+While fixing a single test, use `npx e2e run tests/<key>.e2e.ts:<line>` with
+the rerun flags from the e2e skill. Use `--rerun-failed` (this skill's
+argument) to run `npx e2e run --last-failed`. Give the shell command a
+timeout longer than the run: a killed run saves no recordings.
+
+## Classifying each failure (the critical part)
+
+Read the failure block and the trace page (`.e2e/results/<test>/trace.md`).
+Assign exactly one classification:
+
+| Classification | Meaning | What to do |
+| --- | --- | --- |
+| `test-defect` | The test is wrong: a locator that doesn't exist on that screen, a goal worded unlike the UI, a wrong path, a missing wait | Fix the test and rerun. Not a finding. |
+| `environment` | App unreachable, model auth or quota errors, missing env var, seed data absent (`APP_UNREACHABLE`, setup errors) | Stop and report to the user. Not a finding. |
+| `app-defect` | The app was reached correctly and its behaviour contradicts the case's `expected` | Keep the test as it is. This is a finding. |
+
+**Never** edit an assertion, an `expected` value, or a goal so that a test
+passes when the app's behaviour contradicts the case. That hides the defect
+the pipeline exists to find. If you can't tell whether the test or the app
+is wrong (for example, the AC is ambiguous about the expected behaviour),
+classify it `app-defect`, set `"uncertain": true`, and say why in `notes`.
+The report stage then asks the user.
+
+A `flaky` result (fails, then passes on retry) is recorded as `flaky` with
+the failing attempt's error. Don't classify it `app-defect` unless the
+failure itself shows wrong app behaviour.
+
+## Results
+
+After the final run, build `test-cases/<KEY>/results.json` from
+`.e2e/report.json`. Its `run.results[]` has `titlePath`, `file`, `status`,
+`attempts`, `artifacts`, and `error`. Match each result to a case by the
+`<case id>: ` prefix of the test title (the last entry of `titlePath`).
+Every case in `cases.json` appears exactly once in `results.json`.
+
+```json
+{
+  "story": { "key": "SHOP-123", "url": "...", "statusCategory": "In Progress" },
+  "runAt": "<ISO timestamp>",
+  "command": "npx e2e run tests/shop-123.e2e.ts",
+  "environment": { "appUrl": "https://staging.example.com", "e2eVersion": "0.25.0", "browser": "chromium" },
+  "summary": { "passed": 0, "failed": 0, "flaky": 0, "skipped": 0, "notAutomated": 0 },
+  "cases": [
+    {
+      "id": "SHOP-123-TC01",
+      "title": "...",
+      "acRefs": ["AC1"],
+      "status": "failed",
+      "classification": "app-defect",
+      "uncertain": false,
+      "testLocation": "tests/shop-123.e2e.ts:14",
+      "failedStep": "the step that failed, as the test code states it",
+      "expected": "what the case expected at that step",
+      "actual": "what the app did: the observed value or screen state from the trace",
+      "errorCode": "ASSERTION_FAILED",
+      "tracePath": ".e2e/results/<test>/trace.md",
+      "screenshots": [".e2e/results/<test>/attempt-1/<file>.png"],
+      "notes": ""
+    }
+  ]
+}
+```
+
+`status` is `passed`, `failed`, `flaky`, `skipped`, or `not-automated`.
+`classification` is `null` unless the status is `failed` or `flaky`. Only
+`app-defect` cases may end up as findings. A run that ends with
+`environment` failures produces no `results.json` until the environment is
+fixed.
+
+Finish with a short summary: passed, failed (app defects, uncertain ones
+marked), flaky, not automated. List each app defect with its case id and a
+one-line actual-versus-expected. If there are app defects, suggest
+`/report-to-jira <KEY>`.

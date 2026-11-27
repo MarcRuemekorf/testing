@@ -1,0 +1,101 @@
+---
+name: prepare-test-cases
+description: Turns the raw Jira story and Google Sheet rows collected in test-cases/<STORY-KEY>/source.md into a reviewed, structured test plan at test-cases/<STORY-KEY>/cases.json - each case traced to its acceptance criteria and sheet row, with steps, expected results, test data, and whether it can be automated with e2e. Use after collect-test-cases, or when asked to prepare, normalize, or review test cases for a story.
+argument-hint: <STORY-KEY>
+---
+
+# Prepare test cases
+
+Second stage of the testing pipeline (collect → **prepare** → run → report).
+It reads `test-cases/<KEY>/source.md` and writes `test-cases/<KEY>/cases.json`.
+It works offline from that file and calls no MCP server. If `source.md` is
+missing, or older than the user expects, run collect-test-cases first.
+
+The Jira acceptance criteria say **what** must hold. The sheet rows say **how**
+QA wants it checked. Both feed the plan.
+
+## Steps
+
+1. **Read** `source.md` and, if it exists, the current `cases.json`.
+2. **Turn each sheet row into a case.**
+   - `id`: the sheet's case id if it has one, else `<KEY>-TC<nn>` (two digits,
+     in sheet order).
+   - Split steps and expected results into one action or outcome per entry.
+     Keep the sheet's wording. Only remove numbering and merge line-wraps.
+   - `acRefs`: the ACs this case verifies, judged by meaning, not keywords. Use
+     an empty list when the case checks behaviour outside the story (for
+     example a regression check on an existing feature). Don't stretch a
+     mapping to make every row fit.
+3. **Cover the gaps.** For each AC that no sheet case verifies, add one case
+   with `origin: "ac-derived"`, written from the AC alone. Never add cases
+   for behaviour that no AC or sheet row asks for.
+4. **Decide automation per case.** `automation: "e2e"` when it can run
+   end-to-end in a browser against the app. `"manual"`, with a
+   `manualReason`, when it needs something e2e can't reach (a physical
+   device, a real email inbox or payment provider without a test double, or
+   visual judgement with no clear pass/fail).
+5. **Flag problems instead of resolving them silently**, in `openQuestions`:
+   ambiguous ACs, sheet cases that contradict an AC, missing test data or
+   credentials, and expected results that can't be checked objectively.
+6. **Show the plan before saving.** Print a table: id, title, ACs,
+   origin, priority, automation. Then list the AC coverage (each AC →
+   case ids) and the open questions. Let the user adjust, then write
+   `cases.json`. If a previous `cases.json` exists, show what changed.
+7. Suggest `/run-e2e-tests <KEY>` next.
+
+## Rules
+
+- Secrets never go in `cases.json`. When a case needs an account or a key,
+  put a **name** in `testData` (`"credential": "standard-user"`). The run
+  stage maps it to e2e `credentials` or `secrets` in `e2e.config.ts`, read
+  from environment variables.
+- Keep ids stable across re-runs: an existing case keeps its id even if its
+  sheet row moves. The run and report stages key results on these ids.
+- `acceptanceCriteria` is copied verbatim from `source.md`. The report stage
+  uses it to decide whether a failure is in the story's scope.
+
+## `cases.json` format
+
+```json
+{
+  "story": {
+    "key": "SHOP-123",
+    "summary": "...",
+    "url": "https://<site>.atlassian.net/browse/SHOP-123",
+    "projectKey": "SHOP",
+    "status": "In Progress",
+    "statusCategory": "In Progress",
+    "acceptanceCriteria": [{ "id": "AC1", "text": "verbatim" }]
+  },
+  "sources": {
+    "sourceFile": "test-cases/SHOP-123/source.md",
+    "collectedAt": "<ISO timestamp from source.md>",
+    "sheet": { "url": "...", "tab": "...", "rows": [12, 13] }
+  },
+  "preparedAt": "<ISO timestamp>",
+  "cases": [
+    {
+      "id": "SHOP-123-TC01",
+      "title": "outcome-style title, e.g. 'shows the discount in the cart total'",
+      "origin": "sheet",
+      "sheetRow": 12,
+      "acRefs": ["AC1"],
+      "priority": "high",
+      "automation": "e2e",
+      "manualReason": null,
+      "startPath": "/cart",
+      "preconditions": ["signed in as a standard user", "one item in the cart"],
+      "testData": { "credential": "standard-user", "coupon": "SAVE10" },
+      "steps": ["apply coupon SAVE10"],
+      "expected": ["the cart total is reduced by 10%"]
+    }
+  ],
+  "coverage": { "AC1": ["SHOP-123-TC01"] },
+  "openQuestions": []
+}
+```
+
+`origin` is `"sheet"` or `"ac-derived"`. `sheetRow` is `null` for
+ac-derived cases. `priority` is `high`, `medium`, or `low` (map the sheet's
+own scale and note the mapping in `openQuestions` the first time). `startPath`
+is the app path the case starts on, or `null` if unknown.
