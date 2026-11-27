@@ -22,7 +22,10 @@ QA wants it checked. Both feed the plan.
 
 ## Steps
 
-1. **Read** `source.md` and, if it exists, the current `cases.json`.
+1. **Read** `source.md`, `test-cases/context.md` (the sheet's own
+   vocabulary: priority scale, state names, instructions on writing cases),
+   and, if it exists, the current `cases.json`. Where `context.md` says how
+   the sheet defines something, follow it over the defaults below.
 2. **Turn each sheet row into a case.**
    - `id`: the sheet's case id if it has one, else `<KEY>-TC<nn>` (two digits,
      in sheet order).
@@ -89,6 +92,7 @@ QA wants it checked. Both feed the plan.
       "id": "SHOP-123-TC01",
       "title": "outcome-style title, e.g. 'shows the discount in the cart total'",
       "origin": "sheet",
+      "sheetTab": "Test cases",
       "sheetRow": 12,
       "acRefs": ["AC1"],
       "priority": "high",
@@ -106,7 +110,9 @@ QA wants it checked. Both feed the plan.
 }
 ```
 
-`origin` is `"sheet"` or `"ac-derived"`. `sheetRow` is `null` for
+`origin` is `"sheet"` or `"ac-derived"`. `sheetTab` and `sheetRow` (1-based)
+say where the case lives in the sheet, and report records results there.
+Both are `null` for
 ac-derived cases. `priority` is `high`, `medium`, or `low` (map the sheet's
 own scale and note the mapping in `openQuestions` the first time). `startPath`
 is the app path the case starts on, or `null` if unknown.

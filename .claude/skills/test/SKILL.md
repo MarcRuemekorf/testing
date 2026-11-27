@@ -124,6 +124,9 @@ Every case in `cases.json` appears exactly once in `results.json`.
       "status": "failed",
       "classification": "app-defect",
       "uncertain": false,
+      "sheetState": "Fail",
+      "sheetTab": "Test cases",
+      "sheetRow": 12,
       "testLocation": "tests/shop-123.e2e.ts:14",
       "failedStep": "the step that failed, as the test code states it",
       "expected": "what the case expected at that step",
@@ -137,13 +140,27 @@ Every case in `cases.json` appears exactly once in `results.json`.
 }
 ```
 
-`status` is `passed`, `failed`, `flaky`, `skipped`, or `not-automated`.
+`status` is `passed`, `failed`, `flaky`, `skipped`, `not-automated`, or
+`blocked` (see below).
 `classification` is `null` unless the status is `failed` or `flaky`. Only
 `app-defect` cases may end up as findings. A run that ends with
 `environment` failures produces no `results.json` until the environment is
-fixed.
+fixed, except when the user chooses to record them as blocked (below).
 
 `session` is copied from `cases.json`.
+
+Give every case a `sheetState`: the sheet state that `test-cases/context.md`
+maps its outcome to (`passed`, `app-defect`, `flaky`, `not-automated`, or
+`skipped`), spelled exactly as the allowed values list it. A
+`test-defect` never remains in the final results, because it gets fixed and
+rerun. If an outcome has no mapping, stop and ask, then suggest adding the
+mapping with `/setup`.
+
+Environment failures normally stop the run without a `results.json`. When
+`context.md` maps `environment` to a state (such as Blocked) and the user
+chooses to record them instead of fixing the environment first, write
+`results.json` with those cases as `status: "blocked"`,
+`classification: "environment"`, and that state.
 
 Finish with a short summary per story: passed, failed (app defects, with
 uncertain ones marked), flaky, not automated. List each app defect with its

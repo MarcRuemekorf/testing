@@ -1,6 +1,6 @@
 ---
 name: report
-description: Reports the app defects found by the test skill (test-cases/<STORY-KEY>/results.json) to Jira, credited to the session's tester and topic, either as one comment on the parent story (failures within the story's acceptance criteria while it is still open) or as new Bug issues linked to the story (out-of-scope failures, regressions, or a story already Done). Drafts everything first and posts only after the user confirms.
+description: Records every test result in the Google Sheet following the sheet's own recording rules (test-cases/context.md), and reports the app defects found by the test skill (test-cases/<STORY-KEY>/results.json) to Jira, credited to the session's tester and topic, either as one comment on the parent story (failures within the story's acceptance criteria while it is still open) or as new Bug issues linked to the story (out-of-scope failures, regressions, or a story already Done). Drafts everything first and posts only after the user confirms.
 argument-hint: "[STORY-KEY...]"
 disable-model-invocation: true
 ---
@@ -22,15 +22,26 @@ issue link, search with JQL, get create metadata), then call it. If the
 server needs authentication, tell the user to run `/mcp` and sign in to
 `atlassian`.
 
-Posting to Jira is visible to the whole team and can't be fully undone.
-**Draft first. Post only after the user explicitly confirms the drafts.**
+It has two outputs, drafted together and confirmed once:
+
+- **Jira**: app defects only, as a story comment or new Bugs (sections 1 to 4).
+- **The Google Sheet**: every result, recorded the way `test-cases/context.md`
+  says (section 4b).
+
+Posting to Jira and writing to the sheet are both visible to the whole team
+and can't be fully undone. **Draft first. Write only after the user
+explicitly confirms the drafts.**
 
 ## 1. Select findings
 
-Only cases in `results.json` with `classification: "app-defect"`.
-Never report `test-defect`, `environment`, `passed`, `skipped`, or
-`not-automated` cases. If `results.json` is missing or has no app
-defects, say so and stop.
+If `results.json` is missing, say so and stop.
+
+- **For Jira**: only cases with `classification: "app-defect"`. Never
+  report `test-defect`, `environment`, `passed`, `skipped`, or
+  `not-automated` cases to Jira. With no app defects, Jira gets nothing,
+  but the sheet is still recorded.
+- **For the sheet**: every case in `results.json`, each with its
+  `sheetState`.
 
 Before drafting, **re-fetch the story's current status** from Jira. The
 status in `results.json` may be stale, and it decides the route.
@@ -133,21 +144,77 @@ Never include secrets, passwords, tokens, cookies, or personal data from
 the app in a comment or Bug. Refer to accounts by credential name only.
 Don't claim screenshots are attached unless an upload actually succeeded.
 
-## 5. Confirm, then post
+## 4b. Draft the sheet updates
 
-Show the user the routing decisions (finding → comment or Bug, and why)
-and the full drafts. Post only after the user explicitly says to post.
-If they edit, update `report.md` and show the result again.
+Follow `test-cases/context.md` exactly: its states, fields, formats,
+defect references, and formatting. It's the sheet's own instructions,
+confirmed by the user in setup. Where it says nothing, ask rather than
+invent a convention.
 
-Post in this order: Bugs first, then their links, then the story comment.
-The comment can then reference the new Bug keys, for example "Out of
-scope, filed as SHOP-456".
+- **Target cells**: each case's `sheetTab` and `sheetRow`, with the result
+  columns from `columns.result` in `config.json`, or a new row in the log
+  tab if `context.md` says results are appended. A case without a sheet row
+  (`origin: "ac-derived"`) is never added to the test-case tab on its own
+  initiative: list these cases and ask whether to add rows for them.
+- **Values**: the `sheetState`, then the other fields in the formats
+  `context.md` gives. Write the tester as recorded in the session, and
+  defect references with the Jira keys from this report. A Bug drafted but
+  not yet created has no key yet, so mark it `<new Bug>` in the draft and
+  fill it in after posting.
+- **Current content**: read the target cells now. A cell that already holds
+  a value is shown in the draft as `old → new`, so overwriting is a
+  visible choice.
+- **Instructions it can't follow**: from the "Not followed automatically"
+  section of `context.md`. Add them to the draft as reminders for the
+  tester.
+
+Add the sheet draft to `report.md` as a table: tab, row, case id, and one
+column per field (`old → new` where a cell changes).
+
+## 5. Confirm, then write
+
+Show the user the routing decisions (finding → comment or Bug, and why),
+the full Jira drafts, and the sheet draft. Write only after the user
+explicitly says to. If they edit, update `report.md` and show it again.
+
+Write in this order:
+
+1. **Jira**: Bugs first, then their links, then the story comment. The
+   comment can then reference the new Bug keys, for example "Out of scope,
+   filed as SHOP-456".
+2. **The sheet**, now that every defect reference has its Jira key:
+   - Load `mcp__claude_ai_Google_Sheets__update_values`,
+     `mcp__claude_ai_Google_Sheets__append_values`, and
+     `mcp__claude_ai_Google_Sheets__update_spreadsheet` in one ToolSearch
+     call if they are deferred.
+   - Right before writing, **re-read the target cells**. If any changed
+     since the draft (someone else recorded a result meanwhile), stop and
+     show the difference before writing anything.
+   - Values: `update_values` on exactly the target range, one call per
+     contiguous block. For a log tab, use `append_values`. `update_values`
+     takes strings, numbers, and booleans.
+   - Formatting, only when `context.md` asks for it and no colour rule
+     handles it: `update_spreadsheet` with a `repeatCell` request on exactly
+     the target cells. `repeatCell` takes the tab's numeric `sheetId` from
+     `sheet.tabs` in `config.json`, and 0-based, end-exclusive row and
+     column indices (sheet row 12 is `startRowIndex: 11, endRowIndex: 12`).
+     Use the narrowest `fields` mask, such as
+     `userEnteredFormat.backgroundColorStyle`.
+   - Never clear, delete, insert, sort, or reformat anything outside the
+     target cells, and never touch rows of cases outside this report.
+   - **Read back** the written cells with `get_values` and compare them
+     with the draft. If a value was stored differently (for example a date
+     kept as text where the sheet expects a date), report it instead of
+     claiming success.
 
 ## 6. Record
 
 Append to `test-cases/<KEY>/report.md` a "Posted" section with the
-timestamp, each comment's URL or id, and each new Bug key and URL. Also
-add `reportedAs` to each reported case in `results.json`, for example
+timestamp, each comment's URL or id, each new Bug key and URL, and the
+sheet ranges written (with any read-back differences). Also add
+`recordedInSheet: { "range": "'Tab'!F12:J12", "at": "<ISO timestamp>" }`
+to each recorded case, and `reportedAs` to each case reported to Jira in
+`results.json`, for example
 `{ "type": "comment", "issue": "SHOP-123", "commentId": "..." }` or
 `{ "type": "bug", "issue": "SHOP-456" }`. A later run then knows what is
 already in Jira.

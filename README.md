@@ -2,17 +2,21 @@
 
 A Claude Code pipeline for testing Jira stories end to end. It collects
 acceptance criteria from Jira and test cases from a Google Sheet, turns them
-into [e2e](https://e2e.com) tests, runs those tests against your app, and
+into [e2e](https://e2e.com) tests, runs those tests against your app, records
+the results in the sheet the way the sheet's own instructions say, and
 reports the defects it finds back to Jira.
 
 ```mermaid
 flowchart LR
+    S[(Google Sheet)] --> SU["/setup (once)"]
+    SU -->|context.md| C
     T([Tester + topic]) --> C
     J[(Jira story)] --> C
-    S[(Google Sheet)] --> C
+    S --> C
     C["/collect"] -->|source.md| P["/prepare"]
     P -->|cases.json| R["/test"]
     R -->|results.json| B["/report"]
+    B -->|every result| SR[Sheet results]
     B -->|in scope| CM[Comment on story]
     B -->|out of scope| BUG[New linked Bug]
 ```
@@ -31,10 +35,34 @@ the Jira report credits the session's tester and topic.
 
 | Stage | Reads | Writes |
 | --- | --- | --- |
+| `/setup [sheet-url] [tabs...]` (once) | The sheet's tabs, header row, and recording instructions | The column mapping in `config.json`, the rules in `context.md`, and the instructions in `instructions-snapshot.md` |
 | `/collect [scope]` | The Jira stories in scope (description, acceptance criteria, status, links) and the matching sheet rows | The session in `config.json`, and `source.md` per story, a verbatim snapshot |
 | `/prepare [KEY...]` | `source.md` | `cases.json`, the reviewed test plan |
 | `/test [KEY...]` | `cases.json` | `tests/<key>.e2e.ts` and `results.json` |
-| `/report [KEY...]` | `results.json` | A Jira comment or Bugs, logged in `report.md` |
+| `/report [KEY...]` | `results.json`, `context.md` | Results in the sheet, plus a Jira comment or Bugs, logged in `report.md` |
+
+### Setup: record the context once
+
+Point `/setup` at the sheet and at the tabs that explain how to record a
+result. Besides the instruction text, it reads what the sheet enforces
+itself: dropdown values, colour rules, and cell notes. It then proposes:
+
+- the column mapping, including the result columns
+- the result states, and which pipeline outcome maps to each (passed →
+  `Pass`, app defect → `Fail`, and so on)
+- where results go (the case's own row or a log tab), with their formats,
+  colours, and how a Jira defect is referenced
+- which instructions the pipeline can't follow automatically, so report
+  reminds the tester of them
+
+Rules the instructions don't settle are marked as proposals. After you
+confirm, the rules are saved to `test-cases/context.md`, and every later
+stage follows them. Run it again whenever you want to change the rules.
+
+The context stays current on its own: every `/collect` re-reads the
+instructions and compares them with the snapshot taken at setup. When they
+changed, it shows the difference and asks you to re-confirm the rules
+before collecting.
 
 ### Collect
 
@@ -59,9 +87,7 @@ It always shows the resolved scope and waits for your OK.
 
 For each story, it reads the acceptance criteria from a custom field, a
 description section, or a checklist, and numbers them `AC1`, `AC2`, and so
-on. The first time, it asks you to confirm which sheet column means what,
-including tester and topic, and saves that mapping to
-`test-cases/config.json`. This stage only reads from Jira and the sheet.
+on. This stage only reads from Jira and the sheet.
 
 ### Prepare
 
@@ -90,7 +116,14 @@ The skill never loosens an assertion to turn a real defect green.
 
 ### Report
 
-Routes each app defect:
+Records **every** result in the sheet, following `context.md`: the state,
+the other result fields in their formats, colours where the sheet doesn't
+apply them itself, and references to the Jira defects. Before writing, it
+re-checks the target cells, so it doesn't overwrite a result someone
+recorded in the meantime. Afterwards it reads the cells back to confirm.
+It only touches the cells of the cases in this report.
+
+For Jira, it routes each app defect:
 
 - **Comment on the story** when the failure breaks one of the story's own
   acceptance criteria and the story is still open. All of these go into one
@@ -100,15 +133,18 @@ Routes each app defect:
   or when the story is already Done.
 
 Every comment and Bug says who tested it and under which topic ("Tested
-by Anna · Topic: Checkout"). Before drafting, the skill checks for existing comments and open Bugs that
-already cover the finding. **It posts nothing until you confirm the
-drafts.** Claude can't start this skill on its own initiative: you have to
-type `/report`.
+by Anna · Topic: Checkout"). Before drafting, the skill checks for existing
+comments and open Bugs that already cover the finding.
+
+The sheet updates and the Jira drafts are shown together. **Nothing is
+written until you confirm.** Jira goes first, so the sheet can reference
+the new Bug keys. Claude can't start this skill on its own initiative: you
+have to type `/report`.
 
 ## Setup
 
 Requirements: Node.js, [Claude Code](https://code.claude.com), access to
-the Jira site, and a Google account that can read the test-case sheet.
+the Jira site, and a Google account that can edit the test-case sheet.
 
 1. **Install dependencies**
 
@@ -128,10 +164,11 @@ the Jira site, and a Google account that can read the test-case sheet.
 
 3. **Connect Google Sheets.** The skills use the Google Sheets connector on
    claude.ai (Settings > Connectors). Connect it with a Google account that
-   can read your sheet. To use Google's own
+   can edit your sheet, since `/report` records results there. To use
+   Google's own
    [Sheets MCP server](https://developers.google.com/workspace/sheets/api/guides/configure-mcp-server)
    instead, you need your own Google Cloud OAuth client, and the tool names
-   in the collect skill then need to change.
+   in the skills then need to change.
 
 4. **Point e2e at your app and a model.** `e2e.config.ts` reads the app
    URL from `APP_URL`. For agent steps it uses the Vercel AI Gateway, which
@@ -155,13 +192,16 @@ the Jira site, and a Google account that can read the test-case sheet.
 In a Claude Code session in this directory:
 
 ```text
-/collect tester:Anna topic:Checkout https://docs.google.com/spreadsheets/d/<id>/edit
+/setup https://docs.google.com/spreadsheets/d/<id>/edit "How to test"
+/collect tester:Anna topic:Checkout
 /prepare
 /test
 /report
 ```
 
-Without story keys, each stage works on every story in the session. Give
+`/setup` is needed once per sheet. After that, a session starts with
+`/collect`. Without story keys, each stage works on every story in the
+session. Give
 keys to work on specific stories: `/collect SHOP-123 tester:Anna
 topic:Checkout`, then `/test SHOP-123`.
 
@@ -181,4 +221,5 @@ test-cases/            pipeline working files (git-ignored)
 ```
 
 `test-cases/` is git-ignored on purpose. It holds Jira story content,
-sheet rows, and test results, which don't belong in a public repository.
+sheet rows, the sheet's instructions and recording rules, and test results,
+which don't belong in a public repository.

@@ -1,6 +1,6 @@
 ---
 name: collect
-description: Starts a test session for a tester and topic, and collects its raw inputs - Jira stories (description, acceptance criteria, status, links) from the local Atlassian MCP server and test-case rows from a Google Sheet - saving them verbatim to test-cases/<STORY-KEY>/source.md and the session to test-cases/config.json. The scope is dynamic - any mix of story keys, JQL, tester, and topic. Use when asked to collect, fetch, or gather test cases or acceptance criteria, for stories, a tester, or a topic, or as the first step before prepare.
+description: Starts a test session for a tester and topic, checks that the sheet's recording instructions haven't changed since setup, and collects its raw inputs - Jira stories (description, acceptance criteria, status, links) from the local Atlassian MCP server and test-case rows from a Google Sheet - saving them verbatim to test-cases/<STORY-KEY>/source.md and the session to test-cases/config.json. The scope is dynamic - any mix of story keys, JQL, tester, and topic. Use when asked to collect, fetch, or gather test cases or acceptance criteria, for stories, a tester, or a topic, or as the first step before prepare.
 argument-hint: "[STORY-KEY...] [jql:\"...\"] [tester:<name>] [topic:<topic>] [sheet-url]"
 ---
 
@@ -95,14 +95,23 @@ issue, use its parent story instead and say so.
 
 ## Steps
 
-1. **Load config.** Read `test-cases/config.json` if it exists: the sheet,
-   the column mapping, and the current session.
-2. **Set up the sheet mapping** if it has none (first time only). Call
-   `get_spreadsheet` for the tab list, then `get_values` on the test-case
-   tab's header row. Propose which column is the story key, case id, title,
-   preconditions, steps, expected result, priority, test data, **tester**,
-   and **topic**, and whether topic comes from a column or from tab names.
-   Get the user's confirmation, then save it.
+1. **Load the context.** Read `test-cases/config.json` (the sheet, the
+   column mapping, the instruction ranges, and the current session) and
+   `test-cases/context.md`. If either is missing, the pipeline isn't set up
+   for this sheet yet: follow the setup skill (`.claude/skills/setup/SKILL.md`)
+   first, then continue here. If a sheet URL was given that differs from
+   `config.json`, that is a new sheet: run setup for it too.
+2. **Check the instructions are current.** Re-read every range in
+   `instructions.ranges` the way setup read it (cell text, notes, dropdown
+   values, colour rules). Compare the result with
+   `test-cases/instructions-snapshot.md` exactly, not by meaning: write the
+   new reading to a temporary file in the session scratchpad, and `diff` it
+   against the snapshot.
+   - Unchanged: say so in one line and continue.
+   - Changed: show the diff and which rules in `context.md` it affects.
+     Then follow the setup skill's update flow to re-confirm the rules
+     before collecting. Never continue with rules the user hasn't seen
+     against the changed instructions.
 3. **Establish the session**: tester and topic, as above.
 4. **Resolve the scope** and confirm it, as above. Read every row of the
    relevant tabs once, keeping each row's 1-based sheet row number and its
@@ -131,27 +140,14 @@ issue, use its parent story instead and say so.
 
 ## `test-cases/config.json`
 
+Setup writes `sheet`, `columns`, and `instructions` (see the setup skill).
+This skill reads them and only writes the `session` block:
+
 ```json
 {
-  "sheet": {
-    "spreadsheetId": "<id>",
-    "url": "<full url>",
-    "tabs": ["<tab with test cases>"],
-    "headerRow": 1,
-    "topicSource": "column"
-  },
-  "columns": {
-    "storyKey": "Story",
-    "caseId": "ID",
-    "title": "Title",
-    "preconditions": "Preconditions",
-    "steps": "Steps",
-    "expected": "Expected result",
-    "priority": "Priority",
-    "testData": "Test data",
-    "tester": "Tester",
-    "topic": "Topic"
-  },
+  "sheet": { "...": "from setup" },
+  "columns": { "...": "from setup" },
+  "instructions": { "...": "from setup" },
   "session": {
     "tester": "Anna de Vries",
     "topic": "Checkout",
@@ -163,11 +159,9 @@ issue, use its parent story instead and say so.
 }
 ```
 
-- `topicSource`: `"column"` (the `topic` column), `"tab"` (one tab per
-  topic, matched by tab name, and `tabs` then lists all candidate tabs), or
-  `null` (topic doesn't filter the sheet).
-- Map a column to `null` when the sheet doesn't have it. Keep header names
-  exactly as they appear in the sheet.
+- `sheet.topicSource`: `"column"` (the `topic` column), `"tab"` (one tab
+  per topic, matched by tab name against `sheet.tabs`), or `null` (topic
+  doesn't filter the sheet).
 - `session.scope` records what was asked for. `session.stories` records
   what it resolved to. Later stages use `session.stories` when they get no
   story keys.
