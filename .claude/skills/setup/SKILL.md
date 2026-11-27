@@ -9,8 +9,8 @@ argument-hint: "[sheet-url] [instruction tab or range...]"
 Run this once per sheet. It records everything the pipeline needs to know
 about the sheet, so the other stages only need a story, tester, and topic:
 
-- `test-cases/config.json`: where things are (sheet, tabs, column mapping,
-  instruction ranges)
+- `test-cases/config.json`: where things are (the Jira site and its MCP
+  server, the sheet, its tabs, the column mapping, the instruction ranges)
 - `test-cases/context.md`: the confirmed rules for recording results
 - `test-cases/instructions-snapshot.md`: the instructions verbatim, as
   captured, which collect compares against on every run to detect changes
@@ -45,7 +45,23 @@ The claude.ai Google Sheets connector. If its tools are deferred, load
    what changes compared to the current rules, rather than starting over.
 2. **The sheet**: a URL argument, else `sheet` in `config.json`, else ask.
    List its tabs with their ids.
-3. **The instructions**: the tabs or ranges the user points at as
+3. **The Jira site this sheet belongs to.** Each company's Jira has its own
+   local MCP server, named `atlassian-<company>` (`claude mcp list` shows
+   them). Ask which company the sheet is for, and use that server's
+   `getAccessibleAtlassianResources` to list the sites it can reach.
+   - Exactly one site, and it's the expected one: record it.
+   - Several sites: ask which one, and record that one.
+   - The server needs authentication: stop and tell the user to run `/mcp`
+     and sign in to it, choosing that company's site on Atlassian's
+     consent screen.
+   - No server for this company: stop and give the user the command to add
+     one: `claude mcp add --scope local --transport http atlassian-<company> https://mcp.atlassian.com/v2/mcp`.
+     Then they sign in with `/mcp` in a new session.
+
+   Never use the `claude_ai_Atlassian` connector or another company's
+   server for this sheet. The point of recording the site is that findings
+   can only ever go to this company's Jira.
+4. **The instructions**: the tabs or ranges the user points at as
    arguments, else ask which tabs hold the recording instructions. Show the
    tab list so they can pick. Instructions can also live in the test-case
    tab itself: in header notes, in a legend block, or in dropdowns. Read
@@ -53,13 +69,13 @@ The claude.ai Google Sheets connector. If its tools are deferred, load
    - Read every instruction range with `get_values`, and the header row of
      the test-case tabs with notes, dropdowns, and colour rules.
    - Keep the text **verbatim**. Don't summarize it here.
-4. **The column mapping**: from the test-case tab's header row, propose
+5. **The column mapping**: from the test-case tab's header row, propose
    which column is the story key, case id, title, preconditions, steps,
    expected result, priority, test data, tester, and topic, and whether
    topic comes from a column or from tab names. Add the **result columns**
    the instructions name (state, date, tester, notes, defect reference,
    environment, and so on).
-5. **Derive the rules** into `context.md` (format below). For each rule,
+6. **Derive the rules** into `context.md` (format below). For each rule,
    note the instruction it comes from, quoted in short. Where the
    instructions are silent or ambiguous, propose a rule and **mark it
    `(proposed)`**. Don't present a guess as the sheet's rule. In
@@ -81,23 +97,28 @@ The claude.ai Google Sheets connector. If its tools are deferred, load
    - **Not automatable**: instructions the pipeline can't follow (for
      example "attach a screen recording" or "get sign-off from the PO").
      List them, so report can remind the tester instead of pretending.
-6. **Confirm**: show the column mapping and the rules, with the
+7. **Confirm**: show the Jira server and site, the column mapping, and the rules, with the
    `(proposed)` ones highlighted, and let the user correct them. Write the
    files only after the user agrees.
-7. **Save**:
-   - `config.json`: `sheet`, `columns`, and `instructions` (shape below).
+8. **Save**:
+   - `config.json`: `jira`, `sheet`, `columns`, and `instructions` (shape below).
      Keep an existing `session` block as it is.
    - `instructions-snapshot.md`: every instruction range verbatim, one
      section per range, headed with the tab and A1 range, including the
      notes, dropdown values, and colour rules that were read.
    - `context.md`: the confirmed rules, with `(proposed)` markers removed
      from the rules the user accepted.
-8. Suggest `/collect` next.
+9. Suggest `/collect` next.
 
 ## `config.json` additions
 
 ```json
 {
+  "jira": {
+    "server": "atlassian-<company>",
+    "site": "https://<company>.atlassian.net",
+    "cloudId": "<from getAccessibleAtlassianResources>"
+  },
   "sheet": {
     "spreadsheetId": "<id>",
     "url": "<full url>",

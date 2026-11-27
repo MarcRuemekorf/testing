@@ -15,12 +15,24 @@ in `session.stories` from `test-cases/config.json` that has a
 then confirm them all together, so the user reviews everything that will
 be posted in one pass.
 
-It reads `test-cases/<KEY>/results.json` and `cases.json`, and writes to
-Jira through the local `atlassian` MCP server. v2 exposes discovery and
-execute tools: discover the operation (add comment, create issue, create
-issue link, search with JQL, get create metadata), then call it. If the
-server needs authentication, tell the user to run `/mcp` and sign in to
-`atlassian`.
+It reads `test-cases/<KEY>/results.json` and `cases.json`.
+
+**Jira connection**: only the local MCP server named in `jira.server` of
+`test-cases/config.json`, and only the site in `jira.site`. Pass
+`jira.cloudId` as `cloudId` on every call.
+
+- Direct tools (as `mcp__<server>__<tool>`): `getJiraIssue`,
+  `searchJiraIssuesUsingJql`, `listJiraIssueComments`,
+  `addOrEditJiraIssueComment`, `createJiraIssue`.
+- Anything else (issue link types, creating an issue link, create
+  metadata): call `discover`, then `executeRead` for lookups or
+  `executeWrite` for the link, with the discovered operation name. Never
+  call `executeDestructive`, and never edit or transition existing issues.
+- If the server needs authentication, tell the user to run `/mcp` and sign
+  in to it.
+- Every story and Bug in this report must be on `jira.site`. Never post
+  through another company's server or the `claude_ai_Atlassian`
+  connector. If something doesn't resolve on this site, stop and ask.
 
 It has two outputs, drafted together and confirmed once:
 

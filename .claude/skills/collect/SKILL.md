@@ -17,14 +17,19 @@ This skill only **reads** from Jira and Google Sheets. It never writes to either
 
 ## Connections
 
-- **Jira**: the `atlassian` MCP server, registered in local scope for this project
-  (`https://mcp.atlassian.com/v2/mcp`). v2 exposes discovery and execute tools
-  rather than one fixed tool per action: discover the operation you need (get
-  an issue, search with JQL, list accessible resources for the cloud id), then
-  call it. If the server reports it needs authentication, stop and tell the
-  user to run `/mcp`, select `atlassian`, and sign in. Use only this server for
-  Jira. Ignore any `claude_ai_Atlassian` connector, which is a different
-  connection.
+- **Jira**: only the local MCP server named in `jira.server` of
+  `test-cases/config.json` (one per company, such as `atlassian-company`), and
+  only the site in `jira.site`. Pass `jira.cloudId` as `cloudId` on every
+  call. Use its direct tools `getJiraIssue` and `searchJiraIssuesUsingJql`
+  (as `mcp__<server>__<tool>`). For anything else, call `discover` and then
+  `executeRead` with the discovered operation name. This skill never calls
+  `executeWrite` or `executeDestructive`.
+  - If the server needs authentication, stop and tell the user to run
+    `/mcp`, select that server, and sign in.
+  - Never fall back to another company's server or to the
+    `claude_ai_Atlassian` connector, even if a story isn't found. A key
+    that isn't on this site belongs to another company, or doesn't exist.
+    Say so and leave it out.
 - **Google Sheets**: the claude.ai Google Sheets connector, with tools
   `mcp__claude_ai_Google_Sheets__get_spreadsheet` (tabs and dimensions) and
   `mcp__claude_ai_Google_Sheets__get_values` (cell ranges). If they are deferred,

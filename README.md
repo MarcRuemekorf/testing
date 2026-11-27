@@ -152,15 +152,18 @@ the Jira site, and a Google account that can edit the test-case sheet.
    npm install
    ```
 
-2. **Connect Jira.** Add the Atlassian MCP server in local scope, which is
-   private to you and not stored in the repo, then sign in from Claude Code:
+2. **Connect Jira**, with one Atlassian MCP server per company, in local
+   scope (private to you and not stored in the repo):
 
    ```bash
-   claude mcp add --scope local --transport http atlassian https://mcp.atlassian.com/v2/mcp
+   claude mcp add --scope local --transport http atlassian-<company> https://mcp.atlassian.com/v2/mcp
    ```
 
-   Then run `/mcp` in a Claude Code session, select `atlassian`, and sign
-   in.
+   Then start a new Claude Code session, run `/mcp`, select the server, and
+   sign in. On Atlassian's consent screen, **choose that company's site**,
+   so each server only reaches its own company's Jira. `/setup` records
+   which server and site belong to each sheet, and the pipeline never uses
+   any other.
 
 3. **Connect Google Sheets.** The skills use the Google Sheets connector on
    claude.ai (Settings > Connectors). Connect it with a Google account that
