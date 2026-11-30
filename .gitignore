@@ -13,3 +13,6 @@ node_modules/
 
 # Pipeline working files: Jira story content, sheet rows, results
 test-cases/
+
+# Local test environment: QA account passwords and the model key
+.env.e2e

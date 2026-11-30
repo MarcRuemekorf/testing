@@ -1,10 +1,10 @@
 {
   "mcpServers": {
     "e2e": {
-      "command": "npx",
+      "command": "sh",
       "args": [
-        "e2e",
-        "mcp"
+        "-c",
+        "set -a; [ -f .env.e2e ] && . ./.env.e2e; set +a; exec npx e2e mcp"
       ]
     }
   }

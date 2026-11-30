@@ -10,6 +10,17 @@ export default {
       system: 'You are a thorough QA agent. Verify every outcome.',
     },
   },
+  // QA test accounts. Values come from the environment (see .env.e2e.example); passwords are read at fill time.
+  credentials: {
+    'customer-with-billing-account': {
+      username: process.env.E2E_USER_CUSTOMER_WITH_BILLING_ACCOUNT_USERNAME ?? '',
+      password: () => process.env.E2E_USER_CUSTOMER_WITH_BILLING_ACCOUNT_PASSWORD ?? '',
+    },
+    'customer-without-billing-account': {
+      username: process.env.E2E_USER_CUSTOMER_WITHOUT_BILLING_ACCOUNT_USERNAME ?? '',
+      password: () => process.env.E2E_USER_CUSTOMER_WITHOUT_BILLING_ACCOUNT_PASSWORD ?? '',
+    },
+  },
   targets: [{
     engine: web(),
     app: {
