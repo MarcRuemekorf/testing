@@ -230,6 +230,12 @@ invent a convention.
   defect references with the Jira keys from this report. A Bug drafted but
   not yet created has no key yet, so mark it `<new Bug>` in the draft and
   fill it in after posting.
+- **Decisions**: read `decisions` in `cases.json`. Those that limit what
+  was checked (checked in the UI only, web only, a case not run for lack of
+  test data) go briefly into the notes cell, so a pass isn't read as more
+  than it is. A decision that names a sheet state for the ticket (such as
+  Blocked for missing test data) is the proposed state; show it in the
+  draft with the decision as the reason.
 - **Current content**: read the target cells now. Without asking, report
   only fills an empty cell, or replaces a placeholder state (`Not started`,
   `In progress`) on the tester's own row. Everything else that already

@@ -6,7 +6,7 @@ Jira stories are tested in four stages. Each stage is a project skill and hands 
 
 0. `/setup [sheet-url] [instruction tabs...]`, once per sheet: column mapping, the tester (rerun to switch tester), plus the sheet's own instructions for recording results, turned into confirmed rules in `test-cases/context.md`. `/report` re-checks the instructions before drafting and asks for a new `/setup` when their meaning changed.
 1. `/collect [STORY-KEY...] [jql:"..."] [topic:<topic>] [sheet-url]`: starts the session for the setup's tester (topic is required), resolves the dynamic scope, and saves each story's acceptance criteria and sheet rows to `source.md`
-2. `/prepare [KEY...]`: structured, reviewed plan in `cases.json`
+2. `/prepare [KEY...]`: structured, reviewed plan in `cases.json`. Optionally followed by `/refine [KEY...]`: walks through the plan's open questions with the tester one at a time, applies each answer to the cases, and records it under `decisions`
 3. `/test [KEY...]`: `tests/<key>.e2e.ts`, run with e2e, per-case results in `results.json`
 4. `/report [KEY...]`: every result recorded in the sheet per `context.md`, and app defects posted as a story comment (in scope) or a linked Bug (out of scope or story Done), credited to the tester and topic. Both are drafted together and written only after confirmation.
 

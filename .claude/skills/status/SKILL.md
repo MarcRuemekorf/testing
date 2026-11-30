@@ -59,15 +59,18 @@ earlier session), listed separately.
      drafted but not confirmed.
 4. **Open questions.** Gather `openQuestions` from every `cases.json` of
    the stories shown. A question that appears in several stories, word for
-   word, is shown once with the stories it applies to. Leave out questions
-   that only record a decision already taken (such as "Confirmed by the
-   tester"), or list them separately as decisions.
+   word, is shown once with the stories it applies to. List `decisions`
+   (question → answer) separately, grouped the same way. Files from before
+   `decisions` existed keep decisions in `openQuestions` (such as
+   "Confirmed by the tester"): list those as decisions too.
 5. **Sheet to-dos**, from the `Sheet:` line of each `source.md`: rows where
    the tester's name is missing, which the tester has to fill in the
    sheet before reporting.
 6. **Next step**: the one command that moves the session forward, usually
    the earliest stage that some story still needs. Mention stories that
-   will be skipped by it and why (for example, no `cases.json`).
+   will be skipped by it and why (for example, no `cases.json`). When open
+   questions block `/test` (missing test data, unknown start paths or
+   hosts), suggest `/refine` first.
 
 ## Output
 

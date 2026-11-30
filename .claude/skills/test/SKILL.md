@@ -23,8 +23,9 @@ Jira cases.
 
 ## Before writing tests
 
-1. Read `test-cases/<KEY>/cases.json`. If its `openQuestions` affect a case,
-   raise them first. Don't guess past them.
+1. Read `test-cases/<KEY>/cases.json`. Follow its `decisions`. If its
+   `openQuestions` affect a case, raise them first (or suggest `/refine`).
+   Don't guess past them.
 2. Check the environment and **stop and tell the user** if something is
    missing. These are setup problems, not test results:
    - The app target in `e2e.config.ts`: `APP_URL` or the configured URL must

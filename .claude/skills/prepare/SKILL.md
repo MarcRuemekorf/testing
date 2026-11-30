@@ -61,12 +61,14 @@ QA wants it checked. Both feed the plan.
 5. **Flag problems instead of resolving them silently**, in `openQuestions`:
    ambiguous ACs, sheet cases that contradict an AC, missing test data or
    credentials, and expected results that can't be checked objectively.
+   Choices the user settles during review (such as the priority mapping) go
+   to `decisions` instead, in the format `/refine` describes.
 6. **Show the plan before saving.** Print a table: id, title, ACs,
    origin, priority, automation. Then list the AC coverage (each AC →
    case ids) and the open questions. Let the user adjust, then write
    `cases.json`. If a previous `cases.json` exists, show what changed.
-7. Suggest `/test` next. With no argument, it tests every story in the
-   session.
+7. Suggest `/refine` next when open questions remain, otherwise `/test`.
+   With no argument, both work on every story in the session.
 
 ## Rules
 
@@ -76,6 +78,9 @@ QA wants it checked. Both feed the plan.
   from environment variables.
 - Keep ids stable across re-runs: an existing case keeps its id even if its
   sheet row moves. The run and report stages key results on these ids.
+- On a re-run, keep the existing `decisions` and follow them. Don't ask a
+  decided question again unless the new `source.md` changes its premise;
+  then move it back to `openQuestions` and say why.
 - `session` is copied from the `Session:` line of `source.md`, which
   records who collected the story and under which topic. Don't take it from
   the current `config.json`, which may since belong to another session.
@@ -121,7 +126,8 @@ QA wants it checked. Both feed the plan.
     }
   ],
   "coverage": { "AC1": ["SHOP-123-TC01"] },
-  "openQuestions": []
+  "openQuestions": [],
+  "decisions": []
 }
 ```
 
