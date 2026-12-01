@@ -6,37 +6,62 @@ const LOGIN_SCREEN = /^https:\/\/qa\.login\.makkelijk\.nl\/inloggen/;
 // The app may add ?uitnodiging=... to the address.
 const OVERVIEW = /^https:\/\/qa\.app\.makkelijk\.nl\/overzicht(\?|$)/;
 const WEBSITE = 'https://qa.makkelijk.nl/';
+// A page of the app that needs no sign-in.
+const APP_PUBLIC_PAGE = 'https://qa.app.makkelijk.nl/bestellen/verzekeringen/woonverzekering';
+const ADMIN_OVERVIEW = 'https://qa.admin.makkelijk.nl/overzicht';
+// Signed out, the admin redirects to its login screen.
+const ADMIN_LOGIN = /^https:\/\/qa\.admin\.makkelijk\.nl\/inloggen/;
 
 type Fixtures = Pick<TestFixtures & WebFixtures, 'app' | 'screen' | 'browser'>;
 
+type SavedCookie = { name: string; value: string; domain: string; path: string; expires: number; httpOnly: boolean; secure: boolean; sameSite: 'Strict' | 'Lax' | 'None' };
+
 interface QaAccess {
-  cookies: { name: string; value: string; domain: string; path: string; expires: number; httpOnly: boolean; secure: boolean; sameSite: 'Strict' | 'Lax' | 'None' }[];
+  cookies: SavedCookie[];
+  // The admin's own login (2FA), kept apart so only the admin setup loads it.
+  admin?: { cookies: SavedCookie[] };
 }
+
+const toCookies = (saved: SavedCookie[]) => saved.map(({ name, value, domain, path, expires, httpOnly, secure, sameSite }) => ({
+  name, value, domain, path, httpOnly, secure, sameSite, ...(expires > 0 ? { expires: Math.floor(expires) } : {}),
+}));
 
 // QA sits behind Cloudflare Access, and the website behind an invitation gate.
 // `npm run qa-access` keeps a signed-in browser profile and exports what opens
 // both to .qa-access/state.json; each setup loads it, so runs stay headless.
-const passQaAccess = async ({ app, screen, browser }: Fixtures) => {
-  let access: QaAccess;
+const readQaAccess = (): QaAccess => {
   try {
-    access = JSON.parse(readFileSync('.qa-access/state.json', 'utf8'));
+    return JSON.parse(readFileSync('.qa-access/state.json', 'utf8'));
   } catch {
     throw new Error('No QA access saved. Run `npm run qa-access` first.');
   }
-  await browser.setCookies(access.cookies.map(({ name, value, domain, path, expires, httpOnly, secure, sameSite }) => ({
-    name, value, domain, path, httpOnly, secure, sameSite, ...(expires > 0 ? { expires: Math.floor(expires) } : {}),
-  })));
+};
+
+const declineCookieBanner = async (screen: Fixtures['screen']) => {
+  const banner = screen.getByRole('dialog', 'Privacy-instellingen');
+  try {
+    await expect(banner).toBeVisible({ timeout: 10_000 });
+  } catch {
+    return;
+  }
+  await banner.getByRole('button', 'Weigeren').tap();
+  await expect(banner).toBeHidden();
+};
+
+const passQaAccess = async ({ app, screen, browser }: Fixtures) => {
+  const access = readQaAccess();
+  await browser.setCookies(toCookies(access.cookies));
   await app.open(WEBSITE);
 
   // A Cloudflare redirect or the invitation gate means the saved access has expired.
   await expect(browser, 'QA access expired: run `npm run qa-access`').toHaveURL(/^https:\/\/qa\.makkelijk\.nl\//);
   await expect(screen.getByRole('contentinfo'), 'Invitation gate shown: run `npm run qa-access`').toBeVisible();
 
-  // A fresh browser gets the cookie banner, which blocks clicks. Declining it on the
-  // website also declines it in the app (Usercentrics shares the choice across domains).
-  const banner = screen.getByRole('dialog', 'Privacy-instellingen');
-  await banner.getByRole('button', 'Weigeren').tap();
-  await expect(banner).toBeHidden();
+  // A fresh browser gets the cookie banner, which blocks clicks. Where it shows varies on QA
+  // (website, app, or both), so decline it on both when it shows.
+  await declineCookieBanner(screen);
+  await app.open(APP_PUBLIC_PAGE);
+  await declineCookieBanner(screen);
 };
 
 // Each account signs in in its own setup, so no account has to log out (which
@@ -68,4 +93,17 @@ test.setup('sign in the account without a billing account', { sessions: ['custom
 test.setup('sign in the account with a billing account', { sessions: ['customer-with-billing-account'] }, async ({ app, screen, browser, session }) => {
   await signIn({ app, screen, browser }, 'customer-with-billing-account');
   await session.save('customer-with-billing-account');
+});
+
+// The admin needs 2FA, so the tester signs in by hand in `npm run qa-access`;
+// this setup only loads that saved admin session.
+test.setup('open the admin with the saved admin session', { sessions: ['admin'] }, async ({ app, screen, browser, session }) => {
+  await passQaAccess({ app, screen, browser });
+  const admin = readQaAccess().admin?.cookies ?? [];
+  if (admin.length === 0) throw new Error('No admin session saved. Run `npm run qa-access` and sign in to the admin.');
+  await browser.setCookies(toCookies(admin));
+  await app.open(ADMIN_OVERVIEW);
+  await expect(screen.getByRole('navigation', 'Menu'), 'Admin session expired: run `npm run qa-access`').toBeVisible();
+  await expect(browser).not.toHaveURL(ADMIN_LOGIN);
+  await session.save('admin');
 });

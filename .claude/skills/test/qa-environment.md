@@ -40,11 +40,13 @@ codes, tokens, or cookie values. Those live in `.env.e2e` and
 
 - A fresh browser gets the "Privacy-instellingen" dialog. It intercepts
   clicks (`#usercentrics-cmp-ui intercepts pointer events`).
-- On the website it shows at once; in the app only after sign-in.
-- Declining it once on the website ("Weigeren") also declines it in the app
-  (Usercentrics shares the choice across domains). The setup does this, so
-  every saved session starts without the banner. Copying its localStorage is
-  not enough.
+- Where it shows changes while QA is worked on: on the website at once, in
+  the app before or after sign-in, or on only one of them (01-12-2026 the
+  website stopped showing it while the app still did).
+- Declining it ("Weigeren") is remembered across the domains it shows on.
+  The setup declines it on the website and on a public app page, each only
+  when it shows, so every saved session starts without it. Copying its
+  localStorage is not enough.
 
 ## Signing in
 
@@ -61,6 +63,22 @@ codes, tokens, or cookie values. Those live in `.env.e2e` and
 - Accounts that sign in with Google (or the admin with 2FA) can't sign in
   unattended. Such a test runs headed with a manual step; keep it separate
   so the rest stays headless.
+- Google signs in in a popup, which e2e opens in the background: use
+  `browser.waitForPopup` to bring it to the front. Adding a login to a
+  Google account asks to confirm with Google again. The popup did not open
+  reliably, so keep such cases manual.
+
+## Admin
+
+- `qa.admin.makkelijk.nl` keeps its login in the API's session cookies
+  (`qa.api.makkelijk.nl`), not on its own host. It redirects to `/inloggen`
+  client-side, after load. Its session lasts about two hours.
+- `npm run qa-access` saves the admin session apart from the access
+  cookies; the `admin` setup loads it. Sign-in needs 2FA, by hand.
+- A login-as-customer link asks for a fresh 2FA code each time, so tests
+  can't create one. The old Filament admin (`qa.api.makkelijk.nl/beheer`)
+  asks no code; it lists only billing customers, by customer number.
+- The test browser's locale is Dutch: Filament shows Dutch labels.
 
 ## URLs
 
@@ -93,5 +111,7 @@ codes, tokens, or cookie values. Those live in `.env.e2e` and
 ## Known flakiness
 
 - The QA API sometimes answers without CORS headers for a moment: pages show
-  "Je gegevens konden niet worden geladen.". A rerun passes; record it as
-  flaky (environment), not as a defect.
+  "Je gegevens konden niet worden geladen.", "We kunnen de producten nu niet
+  laden." or "Versturen is niet gelukt.". It happens far more with several
+  workers: run with `--workers 1`. A rerun passes; record it as flaky
+  (environment), not as a defect.
