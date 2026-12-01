@@ -10,9 +10,13 @@ node_modules/
 .e2e/ctrf.json
 .e2e/logs/
 .e2e/videos/
+.e2e/report-with-reruns.json
 
 # Pipeline working files: Jira story content, sheet rows, results
 test-cases/
 
 # Local test environment: QA account passwords and the model key
 .env.e2e
+
+# Local QA access: a Chromium profile signed in to Cloudflare Access, and its exported cookies
+.qa-access/

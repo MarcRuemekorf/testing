@@ -7,9 +7,11 @@
     "@types/node": "^26.6.11",
     "ai": "^7.0.0",
     "e2e": "^0.25.0",
+    "unpdf": "^1.9.1",
     "zod": "^4.1.8"
   },
   "scripts": {
-    "test:e2e": "e2e run"
+    "test:e2e": "e2e run",
+    "qa-access": "node scripts/qa-access.mjs"
   }
 }
