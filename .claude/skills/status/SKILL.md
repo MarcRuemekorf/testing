@@ -1,6 +1,6 @@
 ---
 name: status
-description: Shows where the testing pipeline stands - the setup, the current session, which stage each story has reached (collected, prepared, tested, reported) from the files in test-cases/, what is out of date, the open questions from every cases.json gathered in one list, the sheet to-dos, and the next command to run. Read-only and offline. Use when asked where things stand, where we left off, what is next, or what is still open.
+description: Shows where the testing pipeline stands - the setup, the current session, which stage each story has reached (collected, prepared, tested, reported) from the files in test-cases/, what is out of date, the open questions from every cases.json gathered in one list, the sheet to-dos, mismatches between the sheet's results and the stories' Jira statuses, and the next command to run. Read-only: it writes nothing. Use when asked where things stand, where we left off, what is next, or what is still open.
 argument-hint: "[STORY-KEY...]"
 ---
 
@@ -13,8 +13,10 @@ state lives in files, not in a conversation:
   current `session`
 - `test-cases/<KEY>/`: one folder per story, holding each stage's output
 
-This skill only **reads** those files. It calls no MCP server and writes
-nothing. To act on what it shows, the user runs the stage it suggests.
+This skill only **reads**: those files, plus (step 6) the stories' sheet
+rows and Jira statuses. It writes nothing, and never changes a Jira
+status: the sheet's rules leave that to the team that owns the tickets. To
+act on what it shows, the user runs the stage it suggests.
 
 **Which stories**: the keys given as arguments. With none, every story in
 `session.stories`, plus story folders that aren't in the session (from an
@@ -66,7 +68,30 @@ earlier session), listed separately.
 5. **Sheet to-dos**, from the `Sheet:` line of each `source.md`: rows where
    the tester's name is missing, which the tester has to fill in the
    sheet before reporting.
-6. **Next step**: the one command that moves the session forward, usually
+6. **Sheet vs Jira.** For each story shown that has a sheet row, read the
+   row's current values from the sheet (find the row by its key in
+   `sheet.tabs`, as report does: the row number in `results.json` can be
+   stale) and the story's current Jira status (one
+   `searchJiraIssuesUsingJql` call on `jira.server` with `jira.cloudId`,
+   `key in (...)`, fields `status` and `updated`). Only read: no sheet
+   writes, no Jira writes or transitions. If the Sheets connector or the
+   Jira server is unavailable, say so and skip this step.
+
+   Flag a row when the two disagree:
+
+   | Sheet result | Jira status | Flag |
+   | --- | --- | --- |
+   | Failed | still in the testing lane (QA Testing) | waiting for the team to move it back (More Work Required) |
+   | Passed | More Work Required, or another lane before testing | contradiction: the sheet says it holds, Jira says it needs work |
+   | Failed, Blocked or Not testable | back in QA Testing after the sheet's Test date | ready for a retest |
+   | anything but Passed | Done | Done without a pass in the sheet |
+   | any | differs from the sheet's own Jira-status column, when the tab has one | the sheet's Jira column lags behind |
+
+   Blocked or Not testable while Jira stays in QA Testing is not a mismatch
+   on its own; show it only when the Test date is older than the Jira
+   status's last update. Name whose row it is when the Tester isn't
+   `session.tester`: the tester can only flag those, not fix them.
+7. **Next step**: the one command that moves the session forward, usually
    the earliest stage that some story still needs. Mention stories that
    will be skipped by it and why (for example, no `cases.json`). When open
    questions block `/test` (missing test data, unknown start paths or
@@ -92,6 +117,9 @@ Keep it short enough to read at a glance:
 
 **Sheet to-dos**
 - Add your name in '<tab>' row <n> (<KEY>)
+
+**Sheet vs Jira**
+- <KEY> ('<tab>' row <n>, <tester>): sheet <result> · Jira <status> → <flag>
 
 **Next**: `<command>`, <what it will do, and which stories it skips>
 ```
