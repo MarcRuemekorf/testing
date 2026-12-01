@@ -89,6 +89,13 @@ How the scope resolves:
     to take it over, agree it with that tester and change the name in the
     sheet, then run collect again. The sheet decides who tests a row, so
     collect offers no way around it.
+- **Check the Jira assignee too.** A story (or, for a sub-task row, the
+  sub-task) assigned in Jira to **another tester** is left out like a row
+  with someone else's name, even when its sheet row is empty. The testers
+  are the values of the sheet's tester dropdown (or the distinct names in
+  its tester columns); compare the assignee's display name with them by
+  first name, case-insensitively. An assignee who isn't a tester (a
+  developer) doesn't count. List these in the warning with the assignee.
 - **The stories come from the selected rows**: the distinct values in their
   story-key column, plus any keys or JQL results given explicitly. For an
   explicit key, also take its rows that pass the topic filter.

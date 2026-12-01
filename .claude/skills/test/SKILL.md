@@ -13,6 +13,11 @@ in `session.stories` from `test-cases/config.json` that has a `cases.json`.
 Name the session's tester and topic, and list any session story without a
 `cases.json` (it needs `/prepare` first). With no keys and no session, ask.
 
+**Read the QA environment notes** in `qa-environment.md` next to this file:
+access (Cloudflare, invitation gate), the cookie banner, sign-in, URLs,
+PDFs and test data on QA. When a run finds something new about the
+environment, add it there (no account names, codes, tokens or other data).
+
 **Read the e2e skill first**: `.claude/skills/e2e/SKILL.md`, then the
 reference for the job (`writing-tests`, `agent`, `running`, `debugging`).
 Prefer `npx e2e guide <topic>`, which prints the installed version. Its
