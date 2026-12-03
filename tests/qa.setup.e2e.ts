@@ -64,6 +64,17 @@ const passQaAccess = async ({ app, screen, browser }: Fixtures) => {
   await declineCookieBanner(screen);
 };
 
+// Only the Cloudflare login, without the website's own cookies: the invitation gate
+// shows. Tests on this session may look at the gate but never enter a code.
+test.setup('open QA without the invitation', { sessions: ['cloudflare-only'] }, async ({ app, screen, browser, session }) => {
+  const cloudflare = readQaAccess().cookies.filter(({ name }) => name.startsWith('CF_'));
+  await browser.setCookies(toCookies(cloudflare));
+  await app.open(WEBSITE);
+  await expect(browser, 'QA access expired: run `npm run qa-access`').toHaveURL(/^https:\/\/qa\.makkelijk\.nl\//);
+  await declineCookieBanner(screen);
+  await session.save('cloudflare-only');
+});
+
 // Each account signs in in its own setup, so no account has to log out (which
 // would end the saved session on the server). Sign-in starts in the app, as a
 // user's does: the app starts the OAuth flow, so the login host's redirect back is accepted.

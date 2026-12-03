@@ -35,6 +35,9 @@ codes, tokens, or cookie values. Those live in `.env.e2e` and
   access expired.
 - Never enter an access or invitation code from a test or a walk: that is
   for the tester to do.
+- The `cloudflare-only` setup loads only the Cloudflare cookies, so the
+  website shows the invitation gate (`#gate-form`). Use it to look at the
+  gate; only press its button empty.
 
 ## Cookie banner (Usercentrics)
 
@@ -67,6 +70,16 @@ codes, tokens, or cookie values. Those live in `.env.e2e` and
   `browser.waitForPopup` to bring it to the front. Adding a login to a
   Google account asks to confirm with Google again. The popup did not open
   reliably, so keep such cases manual.
+- Facebook ("Doorgaan met Facebook") opens the QA Firebase sign-in handler
+  in a popup. Cancelling (closing the popup) runs headless and needs no
+  Facebook account; afterwards the sign-in buttons stay disabled for about
+  10 seconds, so wait for `toBeEnabled` before checking for errors.
+
+- The account with a billing account has an unfinished home insurance order.
+  On a phone width its "Verder gaan waar je was gebleven" sheet (Hervatten,
+  Nee, stoppen) appears a few seconds after the Overzicht loads and holds
+  keyboard focus. Escape doesn't close it, and both buttons change the order,
+  so keyboard tests at phone width use the account without one.
 
 ## Admin
 
@@ -99,6 +112,9 @@ codes, tokens, or cookie values. Those live in `.env.e2e` and
 
 ## Test data
 
+- Load `.env.e2e` into the run's environment (`set -a; . ./.env.e2e; set +a`)
+  before `npx e2e run`: it holds `APP_URL`, and without it the config falls
+  back to `http://localhost:3000`.
 - Accounts are named credentials in `e2e.config.ts`, read from `.env.e2e`.
   Use the names, never the values, in tests and plans.
 - A case that deletes or changes an account's login creates its own
@@ -107,6 +123,21 @@ codes, tokens, or cookie values. Those live in `.env.e2e` and
   checks are manual.
 - Changing details of a test account is allowed when the test restores
   them.
+
+## Website features off on QA
+
+- The guest Makker field ("Stel Makker een vraag") only shows when
+  `qa.api.makkelijk.nl/v1/public-makker/availability` says enabled. On QA it
+  answers 403 `{"reason":"origin"}` (03-12-2026), so the "Makker helpt."
+  block offers only "Inloggen bij Makker". Tests that need the field fail on
+  that precondition: environment, not a defect of the story under test.
+
+## Focus rings
+
+- The app draws its focus ring as a box-shadow (inset on the menu links);
+  the CSS outline is there but transparent. The website uses a real outline
+  (3 px, offset 3 px). Measure what is drawn, and check with a screenshot
+  (`app.screenshot(label)`) before calling a ring cut off.
 
 ## Known flakiness
 
