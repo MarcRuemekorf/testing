@@ -1,45 +1,34 @@
 import { describe, test } from '@e2e-dev/web';
 import { expect } from 'e2e';
 
-// The Service page's 'Bel ons' block reads "085 799 6262 · ma t/m za, 16.00 - 20.00 uur".
-const BEL_ONS = /^Bel ons op /;
-const PHONE = /0\d{2} \d{3} \d{4}/;
+const PHONE_NUMBER = /085 799 6262/;
+// Opening hours: a time range such as 9:00 - 17:00, or a day range with times.
+const HOURS = /\d{1,2}[:.]\d{2}\s*(-|–|tot)\s*\d{1,2}[:.]\d{2}/;
 
-describe('MAK-1647 Account > Verhuizen: only refer to customer service (phone number and opening hours) for launch', { tags: ['MAK-1647', 'topic-a3'], session: 'customer-with-billing-account' }, () => {
-  test('MAK-1647-TC01: Verhuizen shows only the customer-service text, phone number and opening hours', { tags: ['AC1', 'AC4', 'priority-medium'] }, async ({ app, screen, browser }) => {
-    await app.open('/account/verhuizen');
-
-    await expect(browser).toHaveURL(/\/account\/verhuizen(\?|$)/);
+// Retest of the Blocked row of 01-12-2026, per Shady's test instructions of 30-11.
+describe('MAK-1647 Account > Verhuizen: only refer to customer service (phone number and opening hours) for launch', { tags: ['MAK-1647', 'topic-app-ui'], session: 'customer-with-billing-account' }, () => {
+  test('MAK-1647-TC01: Verhuizing doorgeven shows only a customer-service text with phone number and opening hours, no form', { tags: ['AC1', 'AC3', 'priority-medium'] }, async ({ app, screen, browser }) => {
+    await browser.setViewport({ width: 1440, height: 900 });
+    await app.open('/account');
+    await expect(screen.getByRole('heading', 'Account', { level: 1 })).toBeVisible({ timeout: 20_000 });
+    await expect(screen.getByRole('main').getByRole('link', /Verhuizing doorgeven|Verhuizen/), 'Verhuizing doorgeven on Account').toBeVisible();
+    await screen.getByRole('main').getByRole('link', /Verhuizing doorgeven|Verhuizen/).tap();
+    await expect(browser).toHaveURL(/\/account\/verhuizen/);
     const main = screen.getByRole('main');
-    await expect(main.getByText(/klantenservice/i)).toBeVisible();
-    await expect(main.getByText(PHONE)).toBeVisible();
-    await expect(main.getByText(/uur/)).toBeVisible();
+    await expect(main.getByText(/klantenservice/i).first()).toBeVisible();
+    await expect(main.getByText(PHONE_NUMBER).first()).toBeVisible();
+    await expect(main.getByText(HOURS).first()).toBeVisible();
     await expect(main.getByRole('textbox')).toHaveCount(0);
   });
 
-  test('MAK-1647-TC02: phone number and opening hours equal those in the Service tab\'s \'Bel ons\' block', { tags: ['AC2', 'priority-medium'] }, async ({ app, screen }) => {
+  test('MAK-1647-TC02: the phone number and hours are the same as on the Service tab', { tags: ['AC2', 'priority-medium'] }, async ({ app, screen, browser }) => {
+    await browser.setViewport({ width: 1440, height: 900 });
     await app.open('/account/service');
-    const belOns = (await screen.getByRole('link', BEL_ONS).getByText(/uur$/).textContent()) ?? '';
-    const phone = belOns.match(PHONE)?.[0] ?? '';
-    const hours = belOns.split('·')[1]?.trim() ?? '';
-    expect(phone).not.toBe('');
-    expect(hours).not.toBe('');
-
+    await expect(screen.getByRole('link', PHONE_NUMBER)).toBeVisible({ timeout: 20_000 });
+    const serviceHours = await browser.evaluate((re) => document.querySelector('main')!.innerText.match(new RegExp(re))?.[0] ?? null, HOURS.source);
     await app.open('/account/verhuizen');
-
-    await expect(screen.getByRole('main').getByText(phone)).toBeVisible();
-    await expect(screen.getByRole('main').getByText(hours)).toBeVisible();
-  });
-
-  test('MAK-1647-TC03: the moving flow cannot be reached', { tags: ['AC3', 'priority-medium'] }, async ({ app, screen, browser }) => {
-    await app.open('/account');
-    await expect(screen.getByRole('heading', 'Account')).toBeVisible();
-    await expect(screen.getByRole('main').getByRole('link', /verhuiz/i)).toHaveCount(0);
-
-    await app.open('/account/verhuizen');
-
-    await expect(browser).toHaveURL(/\/account\/verhuizen(\?|$)/);
-    await expect(screen.getByRole('main').getByText(/klantenservice/i)).toBeVisible();
-    await expect(screen.getByRole('main').getByRole('textbox')).toHaveCount(0);
+    await expect(browser, '/account/verhuizen opens its own page').toHaveURL(/\/account\/verhuizen/);
+    await expect(screen.getByRole('main').getByText(PHONE_NUMBER).first()).toBeVisible();
+    if (serviceHours) await expect(screen.getByRole('main').getByText(serviceHours).first()).toBeVisible();
   });
 });

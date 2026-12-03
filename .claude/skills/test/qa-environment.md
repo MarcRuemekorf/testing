@@ -81,6 +81,16 @@ codes, tokens, or cookie values. Those live in `.env.e2e` and
   keyboard focus. Escape doesn't close it, and both buttons change the order,
   so keyboard tests at phone width use the account without one.
 
+- The "Wil je updates ontvangen?" dialog can also cover the Overzicht at
+  desktop width and blocks taps; close it with its "Sluiten".
+- The account without a billing account has no products: its desktop
+  Overzicht is the welcome screen ("Welkom bij Makkelijk!", with "Kies je
+  abonnement / Bereken je prijs / Check je adres / Kies je verzekering").
+  The account with one already has a home insurance, so its insurance list
+  shows "Extra woning" instead of Woonverzekering.
+- /toevoegen redirects to the Overzicht; "Kies je product" is the popup of
+  "Ontdek al onze producten" under Tips & Voordeel.
+
 ## Admin
 
 - `qa.admin.makkelijk.nl` keeps its login in the API's session cookies
@@ -123,6 +133,16 @@ codes, tokens, or cookie values. Those live in `.env.e2e` and
   checks are manual.
 - Changing details of a test account is allowed when the test restores
   them.
+
+## Order flows
+
+- The energy order can't be opened at a later step by URL: start at
+  /bestellen/energie › Bestellen. Steps: address (placeholders 1234AB and 1;
+  test address 3531BC 50), Overstappen/Verhuizen (radios), Stroom en gas,
+  equipment, usage (three textboxes), start date (DD-MM-JJJJ, about six weeks
+  ahead), then "Kies je contract". Nothing is ordered.
+- /bestellen/verzekeringen lists the insurances; the start page with "Alle
+  details" and "Aan de slag" is /bestellen/verzekeringen/woonverzekering.
 
 ## Website features off on QA
 
