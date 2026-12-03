@@ -1,7 +1,7 @@
 ---
 name: status
 description: Shows where the testing pipeline stands - the setup, the current session, which stage each story has reached (collected, prepared, tested, reported) from the files in test-cases/, what is out of date, the open questions from every cases.json gathered in one list, the sheet to-dos, mismatches between the sheet's results and the stories' Jira statuses, and the next command to run. Read-only: it writes nothing. Use when asked where things stand, where we left off, what is next, or what is still open.
-argument-hint: "[STORY-KEY...]"
+argument-hint: "[STORY-KEY...] | all"
 ---
 
 # Pipeline status
@@ -20,7 +20,8 @@ act on what it shows, the user runs the stage it suggests.
 
 **Which stories**: the keys given as arguments. With none, every story in
 `session.stories`, plus story folders that aren't in the session (from an
-earlier session), listed separately.
+earlier session), listed separately. With `all`, every row with a test
+result in the sheet, for the sheet-vs-Jira check only (step 6).
 
 ## Steps
 
@@ -68,7 +69,10 @@ earlier session), listed separately.
 5. **Sheet to-dos**, from the `Sheet:` line of each `source.md`: rows where
    the tester's name is missing, which the tester has to fill in the
    sheet before reporting.
-6. **Sheet vs Jira.** For each story shown that has a sheet row, read the
+6. **Sheet vs Jira.** With `all` as the argument, check every row of the
+   tabs in `sheet.tabs` that has a test result, whoever's it is, and skip
+   steps 2 to 5 (`/status all` answers "do the sheet and Jira still
+   agree?"). Otherwise, for each story shown that has a sheet row, read the
    row's current values from the sheet (find the row by its key in
    `sheet.tabs`, as report does: the row number in `results.json` can be
    stale) and the story's current Jira status (one
@@ -79,8 +83,12 @@ earlier session), listed separately.
 
    Flag a row when the two disagree:
 
+   "Passed" means every passing state of the sheet (such as Passed and
+   Passed with remarks).
+
    | Sheet result | Jira status | Flag |
    | --- | --- | --- |
+   | Passed | still in the testing lane (QA Testing) | waiting for review to move it to Done (who reviews: `context.md`); give the Test date, or say it is missing, so long waits stand out |
    | Failed | still in the testing lane (QA Testing) | waiting for the team to move it back (More Work Required) |
    | Passed | More Work Required, or another lane before testing | contradiction: the sheet says it holds, Jira says it needs work |
    | Failed, Blocked or Not testable | back in QA Testing after the sheet's Test date | ready for a retest |
