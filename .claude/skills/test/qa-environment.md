@@ -91,6 +91,13 @@ codes, tokens, or cookie values. Those live in `.env.e2e` and
 - /toevoegen redirects to the Overzicht; "Kies je product" is the popup of
   "Ontdek al onze producten" under Tips & Voordeel.
 
+- The account with a billing account has one active mobile line
+  (/mobiel/…003f, a 60 GB plan with a number transfer announced) and three
+  unpaid ones ("Betaling mislukt"); two of those open an empty page. No QA
+  account has an active Unlimited subscription.
+- Mobile subscription pages fill in stages (details, plan, number status,
+  then the Buitenbundelkosten amount): wait for the part a check reads.
+
 ## Admin
 
 - `qa.admin.makkelijk.nl` keeps its login in the API's session cookies
@@ -141,6 +148,13 @@ codes, tokens, or cookie values. Those live in `.env.e2e` and
   test address 3531BC 50), Overstappen/Verhuizen (radios), Stroom en gas,
   equipment, usage (three textboxes), start date (DD-MM-JJJJ, about six weeks
   ahead), then "Kies je contract". Nothing is ordered.
+- The mobile order: nummerbehoud (Nieuw nummer) › simkeuze (eSIM) ›
+  overzicht › gegevens (new customer: birth date field "Bijv. 04-04-1980")
+  or straight to controle (existing customer). Never pay.
+- The first step's back arrow and the logo open "Weet je zeker dat je wilt
+  stoppen?" (Ja, stoppen / Hervatten / Stuur me een herinnering).
+- The account with a billing account has an unfinished Woonverzekering order
+  that takes over that flow; use the other account for insurance order flows.
 - /bestellen/verzekeringen lists the insurances; the start page with "Alle
   details" and "Aan de slag" is /bestellen/verzekeringen/woonverzekering.
 
