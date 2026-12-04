@@ -15,8 +15,8 @@ state lives in files, not in a conversation:
 
 This skill only **reads**: those files, plus (step 6) the stories' sheet
 rows and Jira statuses. It writes nothing, and never changes a Jira
-status: the sheet's rules leave that to the team that owns the tickets. To
-act on what it shows, the user runs the stage it suggests.
+status: the tester moves tickets by hand (step 6 lists which and where to).
+To act on what it shows, the user runs the stage it suggests.
 
 **Which stories**: the keys given as arguments. With none, every story in
 `session.stories`, plus story folders that aren't in the session (from an
@@ -81,24 +81,41 @@ result in the sheet, for the sheet-vs-Jira check only (step 6).
    writes, no Jira writes or transitions. If the Sheets connector or the
    Jira server is unavailable, say so and skip this step.
 
-   Flag a row when the two disagree:
+   **To move in Jira.** The tester moves a ticket by hand once its result
+   is in the sheet (`context.md`, "Moving the ticket"). Check every row
+   of `session.tester` in the sheet that has a result, not only the
+   session's stories (one `searchJiraIssuesUsingJql` call with `key in
+   (...)`, fields `status` and `changelog`), and list each row still in
+   the testing lane (QA Testing) with the lane it goes to:
+
+   | Sheet result | Move to |
+   | --- | --- |
+   | Passed, Passed with remarks | Next version |
+   | Failed | More Work Required |
+   | Blocked | More Work Required |
+
+   Use the changelog to tell a ticket that was never moved from one that
+   came back: when it entered QA Testing **after** the sheet's Test date,
+   it was moved and has returned, so it is "ready for a retest", not "to
+   move". Entered on or before the Test date: to move. Not testable has
+   no target lane in the rules: list it separately as "no move defined".
+   Give the Test date with each row, or say it is missing.
+
+   Then flag the other disagreements:
 
    "Passed" means every passing state of the sheet (such as Passed and
    Passed with remarks).
 
    | Sheet result | Jira status | Flag |
    | --- | --- | --- |
-   | Passed | still in the testing lane (QA Testing) | waiting for review to move it to Done (who reviews: `context.md`); give the Test date, or say it is missing, so long waits stand out |
-   | Failed | still in the testing lane (QA Testing) | waiting for the team to move it back (More Work Required) |
    | Passed | More Work Required, or another lane before testing | contradiction: the sheet says it holds, Jira says it needs work |
    | Failed, Blocked or Not testable | back in QA Testing after the sheet's Test date | ready for a retest |
-   | anything but Passed | Done | Done without a pass in the sheet |
+   | anything but Passed | Next version or Done | moved on without a pass in the sheet |
    | any | differs from the sheet's own Jira-status column, when the tab has one | the sheet's Jira column lags behind |
 
-   Blocked or Not testable while Jira stays in QA Testing is not a mismatch
-   on its own; show it only when the Test date is older than the Jira
-   status's last update. Name whose row it is when the Tester isn't
-   `session.tester`: the tester can only flag those, not fix them.
+   With `all`, rows of other testers get the same checks; name whose row
+   it is when the Tester isn't `session.tester`: the tester can only flag
+   those, not move them.
 7. **Next step**: the one command that moves the session forward, usually
    the earliest stage that some story still needs. Mention stories that
    will be skipped by it and why (for example, no `cases.json`). When open
@@ -125,6 +142,9 @@ Keep it short enough to read at a glance:
 
 **Sheet to-dos**
 - Add your name in '<tab>' row <n> (<KEY>)
+
+**To move in Jira** (by hand)
+- <KEY> ('<tab>' row <n>): sheet <result> (<test date>) · Jira QA Testing → move to <lane>
 
 **Sheet vs Jira**
 - <KEY> ('<tab>' row <n>, <tester>): sheet <result> · Jira <status> → <flag>

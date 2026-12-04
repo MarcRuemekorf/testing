@@ -10,7 +10,7 @@ Jira stories are tested in four stages. Each stage is a project skill and hands 
 3. `/test [KEY...]`: `tests/<key>.e2e.ts`, run with e2e, per-case results in `results.json`
 4. `/report [KEY...]`: every result recorded in the sheet per `context.md`, and app defects posted as a story comment (in scope) or a linked Bug (out of scope or story Done), credited to the tester and topic. Both are drafted together and written only after confirmation.
 
-`/status [KEY...]` shows where things stand at any point: the stage each story has reached, what is out of date, all open questions in one list, the sheet to-dos, mismatches between the sheet's results and Jira statuses, and the next command. `/status all` checks every row with a result in the sheet against Jira, for all testers. It only reads: `test-cases/`, the sheet rows, and their Jira statuses.
+`/status [KEY...]` shows where things stand at any point: the stage each story has reached, what is out of date, all open questions in one list, the sheet to-dos, mismatches between the sheet's results and Jira statuses, the tickets still to move in Jira (Passed → Next version, Failed or Blocked → More Work Required, moved by the tester), and the next command. `/status all` checks every row with a result in the sheet against Jira, for all testers. It only reads: `test-cases/`, the sheet rows, and their Jira statuses.
 
 Connections:
 - Jira: one local MCP server per company, `atlassian-<company>` (`https://mcp.atlassian.com/v2/mcp`), each signed in via `/mcp` to that company's site only. `jira.server`, `jira.site`, and `jira.cloudId` in `config.json` (set by `/setup`) decide which one the pipeline uses. Never use another company's server or the `claude_ai_Atlassian` connector.
