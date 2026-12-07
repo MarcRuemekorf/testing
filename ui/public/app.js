@@ -25,6 +25,11 @@ const ICONS = {
   check: '<path d="M20 6 9 17l-5-5"/>',
   cross: '<path d="M18 6 6 18"/><path d="m6 6 12 12"/>',
   inbox: '<path d="M22 12h-6l-2 3h-4l-2-3H2"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/>',
+  user: '<circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/>',
+  layers: '<path d="m12 3 9 5-9 5-9-5z"/><path d="m3 13 9 5 9-5"/>',
+  shield: '<path d="M12 3 4 6v6c0 5 3.5 8 8 9 4.5-1 8-4 8-9V6z"/><path d="m9 12 2 2 4-4"/>',
+  ticket: '<path d="M3 8a2 2 0 0 0 2-2h14a2 2 0 0 0 2 2v8a2 2 0 0 0-2 2H5a2 2 0 0 0-2-2z"/><path d="M14 6v12" stroke-dasharray="2 2"/>',
+  table: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 10h18"/><path d="M3 15h18"/><path d="M9 4v16"/>',
   refresh: '<path d="M21 12a9 9 0 0 1-15.5 6.2L3 16"/><path d="M3 21v-5h5"/><path d="M3 12a9 9 0 0 1 15.5-6.2L21 8"/><path d="M21 3v5h-5"/>',
 };
 const icon = (name, cls = '') => `<svg class="icon ${cls}" viewBox="0 0 24 24" aria-hidden="true">${ICONS[name]}</svg>`;
@@ -85,18 +90,38 @@ const renderFooter = () => {
 };
 
 const settings = $('settings');
-$('settings-open').onclick = () => {
-  const session = overview.session;
+const settingRow = (ic, label, value, aside = '') => `
+  <li class="setting">
+    <span class="setting-icon">${icon(ic)}</span>
+    <div class="setting-text"><span class="setting-label">${label}</span><span class="setting-value">${value}</span></div>
+    ${aside}
+  </li>`;
+const renderSettings = () => {
+  const { session, qaAccess: qa } = overview;
+  const host = (url) => { try { return new URL(url).host; } catch { return url; } };
   $('settings-body').innerHTML = `
-    <dl class="kv">
-      <dt>Tester</dt><dd>${esc(overview.tester ?? 'not set')}</dd>
-      <dt>Session</dt><dd>${session ? `${esc(session.topic)} · ${session.stories.length} stories · started ${esc(fmt(session.startedAt))}` : 'none'}</dd>
-      <dt>QA access</dt><dd>${overview.qaAccess.valid ? `valid until ${esc(fmt(overview.qaAccess.expires))}` : 'expired'}</dd>
-      <dt>Jira</dt><dd>${esc(overview.jiraSite ?? '')}</dd>
-    </dl>
-    <p class="small muted" style="margin-top:14px">Changing the tester or starting a session still happens in Claude Code (<code>/setup</code>, <code>/collect</code>).</p>`;
-  settings.showModal();
+    <h3 class="settings-group">Testing</h3>
+    <ul class="settings-list">
+      ${settingRow('user', 'Tester', esc(overview.tester ?? 'Not set'))}
+      ${settingRow('layers', 'Session', session
+        ? `${esc(session.topic)} <span class="muted">· ${session.stories.length} stories · started ${esc(fmt(session.startedAt))}</span>`
+        : '<span class="muted">No session</span>')}
+    </ul>
+    <h3 class="settings-group">Connections</h3>
+    <ul class="settings-list">
+      ${settingRow('shield', 'QA access',
+        qa.valid ? `Valid until ${esc(fmt(qa.expires))}` : qa.saved ? `Expired ${esc(fmt(qa.expires))}` : 'Not saved',
+        qa.valid ? '<span class="pill ok">Valid</span>' : '<button id="settings-renew" class="small-btn">Renew</button>')}
+      ${settingRow('ticket', 'Jira', overview.jiraSite ? `<a class="ext" href="${esc(overview.jiraSite)}" target="_blank" rel="noopener">${esc(host(overview.jiraSite))}${icon('external')}</a>` : '<span class="muted">Not set</span>')}
+      ${settingRow('table', 'Google Sheet', overview.sheet ? `<a class="ext" href="${esc(overview.sheet)}" target="_blank" rel="noopener">Open the test plan${icon('external')}</a>` : '<span class="muted">Not set</span>')}
+    </ul>
+    <p class="settings-note">${icon('info')}<span>To switch tester run <code>/setup</code>, to start a session run <code>/collect</code>, both in Claude Code.</span></p>`;
+  const renew = $('settings-renew');
+  if (renew) renew.onclick = async () => {
+    try { await api('/api/qa-access', { method: 'POST' }); settings.close(); await refresh(); } catch (e) { alert(e.message); }
+  };
 };
+$('settings-open').onclick = () => { renderSettings(); settings.showModal(); };
 
 // --- Left: inbox ------------------------------------------------------------------------
 
@@ -186,17 +211,23 @@ const prepareBatch = async (keys) => {
 // Filters panel above the footer.
 const filtersPanel = $('filters');
 const renderFilters = () => {
+  const count = (k, v) => overview.stories.filter(s => FILTERS[k].of(s) === v).length;
   filtersPanel.innerHTML = `
     ${Object.entries(FILTERS).map(([k, f]) => `
-      <fieldset><legend>${esc(f.label)}</legend>
-        ${f.values.map(v => `<label class="chk"><input type="checkbox" data-filter="${k}" value="${esc(v)}" ${(activeFilters[k] ?? []).includes(v) ? 'checked' : ''}> ${esc(f.name(v))}</label>`).join('')}
-      </fieldset>`).join('')}
-    <div class="filters-actions"><button class="linkish" id="filters-clear">Clear all</button><button id="filters-done">Done</button></div>`;
-  filtersPanel.querySelectorAll('[data-filter]').forEach(c => c.onchange = () => {
+      <div class="filter-group" role="group" aria-label="${esc(f.label)}">
+        <span class="filter-label">${esc(f.label)}</span>
+        <div class="chips">
+          ${f.values.map(v => ({ v, n: count(k, v), on: (activeFilters[k] ?? []).includes(v) })).filter(c => c.n || c.on).map(({ v, n, on }) => `
+            <button class="chip${on ? ' on' : ''}" aria-pressed="${on}" data-filter="${k}" data-value="${esc(v)}">${on ? icon('check') : ''}${esc(f.name(v))}<span class="chip-n">${n}</span></button>`).join('')}
+        </div>
+      </div>`).join('')}
+    <div class="filters-actions"><button class="linkish" id="filters-clear" ${filterCount() ? '' : 'hidden'}>Clear all</button><button id="filters-done">Done</button></div>`;
+  filtersPanel.querySelectorAll('[data-filter]').forEach(c => c.onclick = () => {
     const vals = new Set(activeFilters[c.dataset.filter] ?? []);
-    c.checked ? vals.add(c.value) : vals.delete(c.value);
+    vals.has(c.dataset.value) ? vals.delete(c.dataset.value) : vals.add(c.dataset.value);
     activeFilters[c.dataset.filter] = [...vals];
-    saveFilters(); renderInbox(); renderFooter();
+    saveFilters(); renderFilters(); renderInbox(); renderFooter();
+    filtersPanel.querySelector(`[data-filter="${c.dataset.filter}"][data-value="${CSS.escape(c.dataset.value)}"]`)?.focus();
   });
   $('filters-clear').onclick = () => { for (const k of Object.keys(activeFilters)) delete activeFilters[k]; saveFilters(); renderFilters(); renderInbox(); renderFooter(); };
   $('filters-done').onclick = () => toggleFilters(false);
