@@ -117,7 +117,10 @@ Every case in `cases.json` appears exactly once in `results.json`.
 When a `results.json` already exists, carry each case's `reportedAs` and
 `recordedInSheet` over into the new one. Report relies on them to know
 what is already in Jira and the sheet, so dropping them leads to duplicate
-posts.
+posts. Also keep a manual case exactly as it is when it has a `manual`
+field: that is the tester's own result, recorded in the testing UI, with
+its `status`, `classification` and `sheetState`. It counts toward `row`
+and `summary` like a run case.
 
 ```json
 {

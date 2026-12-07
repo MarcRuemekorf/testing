@@ -25,6 +25,8 @@ const ICONS = {
   check: '<path d="M20 6 9 17l-5-5"/>',
   cross: '<path d="M18 6 6 18"/><path d="m6 6 12 12"/>',
   inbox: '<path d="M22 12h-6l-2 3h-4l-2-3H2"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/>',
+  bug: '<rect x="7" y="7" width="10" height="13" rx="5"/><path d="M9 7a3 3 0 0 1 6 0"/><path d="M3 13h4"/><path d="M17 13h4"/><path d="m4 8 3 2"/><path d="m20 8-3 2"/><path d="m4 19 3-2"/><path d="m20 19-3-2"/><path d="M12 11v9"/>',
+  comment: '<path d="M21 12a8 8 0 0 1-11.6 7.1L3 21l1.9-6.4A8 8 0 1 1 21 12z"/>',
   user: '<circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/>',
   layers: '<path d="m12 3 9 5-9 5-9-5z"/><path d="m3 13 9 5 9-5"/>',
   shield: '<path d="M12 3 4 6v6c0 5 3.5 8 8 9 4.5-1 8-4 8-9V6z"/><path d="m9 12 2 2 4-4"/>',
@@ -105,7 +107,7 @@ const renderSettings = () => {
       ${settingRow('user', 'Tester', esc(overview.tester ?? 'Not set'))}
       ${settingRow('layers', 'Session', session
         ? `${esc(session.topic)} <span class="muted">· ${session.stories.length} stories · started ${esc(fmt(session.startedAt))}</span>`
-        : '<span class="muted">No session</span>')}
+        : '<span class="muted">No session</span>', '<button type="button" id="settings-session" class="small-btn quiet">New session</button>')}
     </ul>
     <h3 class="settings-group">Connections</h3>
     <ul class="settings-list">
@@ -115,7 +117,8 @@ const renderSettings = () => {
       ${settingRow('ticket', 'Jira', overview.jiraSite ? `<a class="ext" href="${esc(overview.jiraSite)}" target="_blank" rel="noopener">${esc(host(overview.jiraSite))}${icon('external')}</a>` : '<span class="muted">Not set</span>')}
       ${settingRow('table', 'Google Sheet', overview.sheet ? `<a class="ext" href="${esc(overview.sheet)}" target="_blank" rel="noopener">Open the test plan${icon('external')}</a>` : '<span class="muted">Not set</span>')}
     </ul>
-    <p class="settings-note">${icon('info')}<span>To switch tester run <code>/setup</code>, to start a session run <code>/collect</code>, both in Claude Code.</span></p>`;
+    <p class="settings-note">${icon('info')}<span>To switch tester, run <code>/setup</code> in Claude Code.</span></p>`;
+  $('settings-session').onclick = () => { settings.close(); openSession('form'); };
   const renew = $('settings-renew');
   if (renew) renew.onclick = async () => {
     try { await api('/api/qa-access', { method: 'POST' }); settings.close(); await refresh(); } catch (e) { alert(e.message); }
@@ -123,14 +126,119 @@ const renderSettings = () => {
 };
 $('settings-open').onclick = () => { renderSettings(); settings.showModal(); };
 
+// --- Session dialog: a new session (topic → scope → confirm) and the log of a sync ---------
+
+const sessionDlg = $('session');
+let sessionView = { mode: 'form' };
+let sessionStream = null;
+const JOB_TEXT = {
+  sync: ['Syncing the session', 'Collects the topic again and checks the sheet against Jira. Reads only: nothing is written to Jira or the sheet.'],
+  'session-scope': ['Checking the scope', 'Reads the sheet and Jira to see which stories the topic covers. Nothing is collected yet.'],
+  'session-start': ['Starting the session', 'Collects the stories you confirmed.'],
+};
+const openSession = (mode) => {
+  const job = sessionJob();
+  sessionView = job ? { mode: 'job', id: job.id } : { mode: mode ?? 'form' };
+  renderSession();
+  if (!sessionDlg.open) sessionDlg.showModal();
+};
+$('session-close').onclick = () => sessionDlg.close();
+sessionDlg.addEventListener('close', () => { sessionStream?.close(); sessionStream = null; });
+
+const renderSession = () => {
+  const body = $('session-body');
+  const v = sessionView;
+  if (v.mode === 'job') {
+    const job = overview.jobs.find(j => j.id === v.id);
+    const [title, what] = JOB_TEXT[job?.action] ?? ['Running', ''];
+    $('session-title').textContent = title;
+    body.innerHTML = `
+      <p class="small muted">${esc(what)}</p>
+      <div class="log session-log" id="session-log"></div>
+      <div class="dialog-actions" id="session-actions">${job?.state === 'running' ? `<button type="button" id="session-stop">${icon('stop')} Stop</button>` : ''}</div>`;
+    const log = $('session-log');
+    sessionStream?.close();
+    sessionStream = new EventSource(`/api/jobs/${v.id}/events`);
+    sessionStream.onmessage = async (m) => {
+      const e = JSON.parse(m.data);
+      log.appendChild(logLine(e)); log.scrollTop = log.scrollHeight;
+      if (e.type !== 'end') return;
+      sessionStream.close();
+      if (job?.state === 'running') await refresh();
+      if (job.action === 'session-scope' && e.state === 'done' && overview.scope) { sessionView = { mode: 'scope' }; renderSession(); return; }
+      $('session-actions').innerHTML = `<button type="button" class="primary" id="session-done">${icon('check')} Close</button>`;
+      $('session-done').onclick = () => sessionDlg.close();
+    };
+    const stop = $('session-stop');
+    if (stop) stop.onclick = () => api(`/api/jobs/${v.id}/stop`, { method: 'POST' });
+    return;
+  }
+  if (v.mode === 'scope' && overview.scope) {
+    const sc = overview.scope;
+    $('session-title').textContent = `New session: ${sc.topic}`;
+    const stories = sc.stories ?? [];
+    body.innerHTML = `
+      <p class="small muted">Scope checked ${esc(fmt(sc.checkedAt))}. ${overview.session ? `Starting replaces the current session (${esc(overview.session.topic)}); its story folders stay.` : ''}</p>
+      ${stories.length ? `<ul class="scope-list">${stories.map(st => `
+        <li><label><input type="checkbox" class="scope-pick" value="${esc(st.key)}" checked>
+          <span><b class="key">${esc(st.key)}</b> ${esc(st.summary ?? '')}<span class="small muted"> · ${esc(st.status ?? '')}${st.rows?.length ? ` · row ${esc(st.rows.join(', '))}` : ''}</span></span></label></li>`).join('')}</ul>`
+        : '<p>No stories found for this topic.</p>'}
+      ${sc.missingName?.length ? `<div class="alert alert-warn">${icon('alert')}<div><b>Your name is missing</b> on ${sc.missingName.map(r => `row ${esc(r.row)} (${esc(r.key)})`).join(', ')}. Add it in the sheet before reporting.</div></div>` : ''}
+      ${sc.othersRows?.length ? `<div class="alert alert-info">${icon('info')}<div><b>Left out, assigned to someone else:</b> ${sc.othersRows.map(r => `${esc(r.key)} (row ${esc(r.row)}, ${esc(r.tester)})`).join(', ')}. To take one over, agree it with them and change the name in the sheet.</div></div>` : ''}
+      ${sc.skipped?.length ? `<p class="small muted">Skipped: ${sc.skipped.map(r => `${esc(r.key)} (${esc(r.reason)})`).join(', ')}</p>` : ''}
+      ${sc.notes ? `<p class="small">${esc(sc.notes)}</p>` : ''}
+      <div class="dialog-actions">
+        <button type="button" id="scope-back">Change topic</button>
+        ${stories.length ? `<button type="button" class="primary" id="scope-start">${icon('play')} Start session with <span id="scope-n">${stories.length}</span> stories</button>` : ''}
+      </div>`;
+    const picks = () => [...body.querySelectorAll('.scope-pick:checked')].map(i => i.value);
+    body.querySelectorAll('.scope-pick').forEach(c => c.onchange = () => { $('scope-n').textContent = picks().length; $('scope-start').disabled = !picks().length; });
+    $('scope-back').onclick = () => { sessionView = { mode: 'form', topic: sc.topic }; renderSession(); };
+    const start = $('scope-start');
+    if (start) start.onclick = async () => {
+      try {
+        const job = await api('/api/session/start', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ keys: picks() }) });
+        await loadOverview(); sessionView = { mode: 'job', id: job.id }; renderSession();
+      } catch (e) { alert(e.message); }
+    };
+    return;
+  }
+  $('session-title').textContent = 'New session';
+  body.innerHTML = `
+    <form id="topic-form" class="topic-form">
+      <label for="topic">Topic</label>
+      <input id="topic" name="topic" required autocomplete="off" value="${esc(v.topic ?? '')}" placeholder="A feature area, release or epic, as the sheet names it">
+      <p class="small muted">Collects every sheet row with this topic. Rows assigned to another tester are left out. You see the scope before anything is collected.</p>
+      <div class="dialog-actions"><button type="submit" class="primary">${icon('review')} Check the scope</button></div>
+    </form>`;
+  $('topic-form').onsubmit = async (ev) => {
+    ev.preventDefault();
+    try {
+      const job = await api('/api/session/scope', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ topic: $('topic').value }) });
+      await loadOverview(); sessionView = { mode: 'job', id: job.id }; renderSession();
+    } catch (e) { alert(e.message); }
+  };
+  $('topic').focus();
+};
+
 // --- Left: inbox ------------------------------------------------------------------------
 
+// Each story sits in the first group that matches, in this order; the inbox shows them in GROUPS order.
+const jiraMove = (key) => overview.jira?.toMove?.find(m => m.key === key) ?? null;
+const jiraRetest = (key) => overview.jira?.retest?.find(m => m.key === key) ?? null;
+const jiraFlag = (key) => overview.jira?.flags?.find(m => m.key === key) ?? null;
 const GROUPS = [
   { id: 'act', title: 'Needs you', match: s => s.next.action && s.stage !== 'collected' },
+  { id: 'move', title: 'Move in Jira', match: s => Boolean(jiraMove(s.key)) },
   { id: 'prepare', title: 'To prepare', match: s => s.stage === 'collected' },
-  { id: 'stuck', title: 'Nothing to run', match: s => !s.next.action && ['prepared', 'tested'].includes(s.stage) },
+  { id: 'stuck', title: 'Manual tests', match: s => !s.next.action && ['prepared', 'tested'].includes(s.stage) },
   { id: 'done', title: 'Reported', match: s => s.stage === 'reported' },
 ];
+const PRIORITY = ['move', 'act', 'prepare', 'stuck', 'done'];
+const groupOf = (s) => PRIORITY.find(id => GROUPS.find(g => g.id === id).match(s)) ?? null;
+// Tickets to move that have no story folder (tested before this checkout) still get a row.
+const withJiraOnly = (stories) => [...stories, ...(overview.jira?.toMove ?? []).filter(m => !stories.some(s => s.key === m.key))
+  .map(m => ({ key: m.key, summary: m.summary ?? '', stage: 'none', next: { action: null }, rowState: m.result, tier: null, lane: m.jira, jiraOnly: true }))];
 const ORDER = { drafted: 0, tested: 1, prepared: 2 };
 const selected = new Set();
 
@@ -146,57 +254,82 @@ const saveFilters = () => { try { localStorage.setItem('inbox-filters', JSON.str
 const filterCount = () => Object.values(activeFilters).reduce((n, v) => n + (v?.length ?? 0), 0);
 const passesFilters = (s) => Object.entries(activeFilters).every(([k, vals]) => !vals?.length || vals.includes(FILTERS[k].of(s)));
 
+const itemFoot = (s) => {
+  const move = jiraMove(s.key);
+  if (move) return `<span class="move-to">${icon('send')} Move to ${esc(move.moveTo)}</span>${move.testDate ? `<span>tested ${esc(move.testDate)}</span>` : ''}`;
+  const c = s.counts;
+  const manual = c?.manual && ['prepared', 'tested'].includes(s.stage) && !s.next.action
+    ? `<span>${c.manual - c.manualOpen}/${c.manual} tested by hand</span>` : '';
+  return `${stagePill(s.stage)}${manual}${s.tier ? `<span>${esc(s.tier)}</span>` : ''}${s.lane ? `<span>${esc(s.lane)}</span>` : ''}`;
+};
+
 const renderInbox = () => {
   const session = new Set(overview.session?.stories ?? []);
   const q = filter.q.toLowerCase();
-  const list = overview.stories
-    .filter(s => filter.scope === 'all' || session.has(s.key))
+  const list = withJiraOnly(overview.stories)
+    .filter(s => filter.scope === 'all' || session.has(s.key) || s.jiraOnly)
     .filter(passesFilters)
     .filter(s => !q || `${s.key} ${s.summary} ${s.topic ?? ''}`.toLowerCase().includes(q));
   const item = (s, selectable) => `
     <div class="item-wrap">
       ${selectable && !isRunning(s.key) ? `<input type="checkbox" class="pick" aria-label="Select ${esc(s.key)} to prepare" value="${esc(s.key)}" ${selected.has(s.key) ? 'checked' : ''}>` : ''}
-      <a class="item ${story?.key === s.key ? 'on' : ''}" href="#/${esc(s.key)}">
+      <a class="item ${story?.key === s.key ? 'on' : ''}" href="${s.jiraOnly ? esc(jiraUrl(s.key) ?? '#') : `#/${esc(s.key)}`}" ${s.jiraOnly ? 'target="_blank" rel="noopener"' : ''}>
         <div class="item-top">
           <span class="key">${esc(s.key)}</span>
-          <span class="flags">${isRunning(s.key) ? '<span class="pill accent">Running</span>' : ''}${statePill(s.rowState)}</span>
+          <span class="flags">${isRunning(s.key) ? '<span class="pill accent">Running</span>' : ''}${jiraRetest(s.key) ? '<span class="pill info">Retest</span>' : ''}${jiraFlag(s.key) ? `<span class="pill warn" title="${esc(jiraFlag(s.key).flag)}">Check Jira</span>` : ''}${statePill(s.rowState)}</span>
         </div>
         <div class="desc">${esc(s.summary)}</div>
-        <div class="item-foot">${stagePill(s.stage)}${s.tier ? `<span>${esc(s.tier)}</span>` : ''}${s.lane ? `<span>${esc(s.lane)}</span>` : ''}</div>
+        <div class="item-foot">${itemFoot(s)}</div>
       </a>
     </div>`;
   const groups = GROUPS.map(g => {
-    const items = list.filter(g.match).sort((a, b) => (ORDER[a.stage] ?? 9) - (ORDER[b.stage] ?? 9) || b.key.localeCompare(a.key, undefined, { numeric: true }));
+    const items = list.filter(s => groupOf(s) === g.id).sort((a, b) => (ORDER[a.stage] ?? 9) - (ORDER[b.stage] ?? 9) || b.key.localeCompare(a.key, undefined, { numeric: true }));
     if (!items.length) return '';
     const preparable = g.id === 'prepare' ? items.filter(s => !isRunning(s.key)) : [];
     const picked = preparable.filter(s => selected.has(s.key)).map(s => s.key);
     const batch = g.id === 'prepare' && preparable.length
       ? `<button class="group-action" data-prepare="${esc((picked.length ? picked : preparable.map(s => s.key)).join(','))}">${picked.length ? `Prepare ${picked.length} selected` : `Prepare all ${preparable.length}`}</button>` : '';
     return `<section class="group group-${g.id}">
-      <header class="group-head"><h3>${esc(g.title)} <span class="count">${items.length}</span></h3>${batch}</header>
+      <header class="group-head"><h3>${esc(g.title)} <span class="count">${items.length}</span></h3>${batch}${g.id === 'move' && overview.jira?.checkedAt ? `<span class="group-meta">checked ${esc(fmt(overview.jira.checkedAt))}</span>` : ''}</header>
       ${items.map(s => item(s, g.id === 'prepare')).join('')}
     </section>`;
   }).join('');
   const keepFocus = document.activeElement?.id === 'search';
+  // The inbox is rebuilt on every change; keep the reader where they were.
+  const scrollTop = inboxEl.querySelector('.pane-scroll')?.scrollTop ?? 0;
   const nFilters = filterCount();
   inboxEl.innerHTML = `
     <div class="inbox-head">
-      <div class="seg">
-        <button data-scope="all" class="${filter.scope === 'all' ? 'on' : ''}">All (${overview.stories.length})</button>
-        <button data-scope="session" class="${filter.scope === 'session' ? 'on' : ''}">Session (${session.size})</button>
+      <div class="inbox-top">
+        <div class="seg">
+          <button data-scope="all" class="${filter.scope === 'all' ? 'on' : ''}">All (${overview.stories.length})</button>
+          <button data-scope="session" class="${filter.scope === 'session' ? 'on' : ''}">Session (${session.size})</button>
+        </div>
+        <button id="sync" class="icon-btn sync${sessionJob() ? ' spinning' : ''}" title="${sessionJob() ? `${esc(sessionJob().title)}…` : `Sync: collect ${esc(overview.session?.topic ?? 'the session')} again and check Jira`}" aria-label="Sync the session" ${overview.session || sessionJob() ? '' : 'disabled'}>${icon('refresh')}</button>
       </div>
       <input type="search" id="search" placeholder="Search key or description" value="${esc(filter.q)}">
       ${nFilters ? `<div class="filter-note">${nFilters} filter${nFilters > 1 ? 's' : ''} on · ${list.length} shown <button class="linkish" id="clear-filters">Clear</button></div>` : ''}
     </div>
     <div class="pane-scroll">${groups || `<div class="placeholder">${overview.stories.length ? 'No stories match the filters.' : 'No stories. Start a session with /collect in Claude Code.'}</div>`}</div>`;
+  inboxEl.querySelector('.pane-scroll').scrollTop = scrollTop;
   inboxEl.querySelectorAll('[data-scope]').forEach(b => b.onclick = () => { filter.scope = b.dataset.scope; renderInbox(); });
-  inboxEl.querySelectorAll('.pick').forEach(c => c.onchange = () => { c.checked ? selected.add(c.value) : selected.delete(c.value); renderInbox(); });
+  $('sync').onclick = () => sessionJob() ? openSession() : startSync();
+  inboxEl.querySelectorAll('.pick').forEach(c => c.onchange = () => {
+    c.checked ? selected.add(c.value) : selected.delete(c.value);
+    renderInbox();
+    inboxEl.querySelector(`.pick[value="${CSS.escape(c.value)}"]`)?.focus({ preventScroll: true });
+  });
   inboxEl.querySelectorAll('[data-prepare]').forEach(b => b.onclick = () => prepareBatch(b.dataset.prepare.split(',')));
   const clear = $('clear-filters');
   if (clear) clear.onclick = () => { for (const k of Object.keys(activeFilters)) delete activeFilters[k]; saveFilters(); renderInbox(); renderFooter(); };
   const search = $('search');
   search.oninput = () => { filter.q = search.value; renderInbox(); };
   if (keepFocus) { search.focus(); search.setSelectionRange(search.value.length, search.value.length); }
+};
+
+const sessionJob = () => overview.jobs.find(j => j.key === 'SESSION' && j.state === 'running') ?? null;
+const startSync = async () => {
+  try { await api('/api/sync', { method: 'POST' }); await refresh(); openSession(); } catch (e) { alert(e.message); }
 };
 
 const prepareBatch = async (keys) => {
@@ -244,7 +377,7 @@ $('filters-open').onclick = () => toggleFilters();
 const renderDetail = () => {
   if (!story) {
     // Empty state: what waits, and a way straight into the most urgent story.
-    const by = (g) => overview.stories.filter(GROUPS.find(x => x.id === g).match);
+    const by = (g) => overview.stories.filter(s => groupOf(s) === g);
     const act = by('act'), prep = by('prepare'), done = by('done');
     const first = act[0] ?? prep[0];
     detailEl.innerHTML = `
@@ -288,7 +421,7 @@ const renderDetail = () => {
         ${c ? `<button data-action="prepare" ${running ? 'disabled' : ''} title="Rewrites the plan from source.md; case ids and decisions are kept">${icon('prepare')} Prepare again</button>` : ''}
         ${running ? '<span class="pill accent">Running…</span>' : ''}
         <span class="hint">${!c ? 'Writes the test plan from the story. Questions it can\'t settle land under Open questions.'
-          : !e2e ? 'No e2e cases in the plan: nothing to run.'
+          : !e2e ? 'Every case is manual: test them by hand and record each result in the test plan below.'
           : !qaOk ? 'Renew QA access first, from the bar at the top.'
           : c.openQuestions?.length ? `${c.openQuestions.length} open question(s): <code>/refine ${esc(story.key)}</code> in chat.`
           : `Runs <code>/test ${esc(story.key)}</code> through Claude Code.`}</span>
@@ -316,12 +449,83 @@ const renderDetail = () => {
           ${k.manualReason ? `<dt>Manual</dt><dd>${esc(k.manualReason)}</dd>` : ''}
           ${k.acRefs?.length ? `<dt>Covers</dt><dd>${esc(k.acRefs.join(', '))}</dd>` : ''}
         </dl>
+        ${k.automation === 'e2e' ? '' : manualBlock(k)}
       </li>`).join('')}</ol>`) : ''}
 
     ${c?.openQuestions?.length ? section('Open questions', `<ul class="plain">${c.openQuestions.map(q => `<li>${esc(q)}</li>`).join('')}</ul>`) : ''}
     ${c?.decisions?.length ? section('Decisions', `<ul class="plain">${c.decisions.map(d => `<li><b>${esc(d.question)}</b><br>${esc(d.answer)}</li>`).join('')}</ul>`) : ''}
     ${story.sourceText ? `<section class="section"><details><summary>Jira story and sheet row (source.md)</summary><div class="md">${markdown(story.sourceText)}</div></details></section>` : ''}`;
   detailEl.querySelectorAll('[data-action]').forEach(b => b.onclick = () => runAction(b.dataset.action));
+  detailEl.querySelectorAll('.manual').forEach(bindManual);
+};
+
+// Recording a manual case: the tester's verdict goes into results.json, as a test run would.
+const MANUAL_RESULTS = ['Passed', 'Passed with remarks', 'Failed', 'Blocked', 'Not testable'];
+const NOTE_ASKS = {
+  'Passed': 'Optional: anything worth noting, such as the account or device used',
+  'Passed with remarks': 'The remark: what works differently than it should, without blocking acceptance',
+  'Failed': 'What happened instead of the expected result',
+  'Blocked': 'What blocks it: missing test data, environment down, …',
+  'Not testable': 'What is unclear in the criteria',
+};
+const manualDrafts = new Map();
+const manualOf = (k) => story.results?.cases?.find(r => r.id === k.id)?.manual ?? null;
+const manualBlock = (k) => {
+  const done = manualOf(k);
+  const draft = manualDrafts.get(k.id);
+  if (done && !draft) return `
+    <div class="manual" data-case="${esc(k.id)}">
+      <div class="manual-done">${statePill(done.result)}<span class="small muted">by ${esc(done.tester ?? 'you')}, ${esc(fmt(done.at))}</span>
+        <button class="linkish" data-manual="edit" ${isRunning(story.key) ? 'disabled' : ''}>Change</button></div>
+      ${done.note ? `<p class="manual-note">${esc(done.note)}</p>` : ''}
+    </div>`;
+  const d = draft ?? { result: null, note: '' };
+  const needsNote = d.result && d.result !== 'Passed';
+  return `
+    <div class="manual" data-case="${esc(k.id)}">
+      <div class="manual-label">Your result</div>
+      <div class="chips" role="group" aria-label="Result of ${esc(short(k.id))}">
+        ${MANUAL_RESULTS.map(r => `<button class="chip res-${esc(STATE_CLS[r] ?? '')}${d.result === r ? ' on' : ''}" aria-pressed="${d.result === r}" data-result="${esc(r)}">${d.result === r ? icon('check') : ''}${esc(r)}</button>`).join('')}
+      </div>
+      ${d.result ? `
+        <textarea class="manual-input" rows="2" placeholder="${esc(NOTE_ASKS[d.result])}" aria-label="Note">${esc(d.note)}</textarea>
+        <div class="manual-actions">
+          <button class="primary" data-manual="save" ${needsNote && !d.note.trim() ? 'disabled' : ''}>${icon('check')} Save result</button>
+          <button data-manual="cancel">Cancel</button>
+          ${done ? '<button class="linkish danger" data-manual="clear">Remove result</button>' : ''}
+        </div>` : done ? '<div class="manual-actions"><button data-manual="cancel">Cancel</button></div>' : ''}
+    </div>`;
+};
+const bindManual = (el) => {
+  const id = el.dataset.case;
+  const k = story.cases.cases.find(c => c.id === id);
+  const redraw = () => { el.outerHTML = manualBlock(k); bindManual(detailEl.querySelector(`.manual[data-case="${CSS.escape(id)}"]`)); };
+  const save = async (result, note) => {
+    try {
+      story = { ...story, ...await api(`/api/stories/${story.key}/manual`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ caseId: id, result, note }) }) };
+      manualDrafts.delete(id);
+      await loadOverview(); render();
+    } catch (e) { alert(e.message); }
+  };
+  el.querySelectorAll('[data-result]').forEach(b => b.onclick = () => {
+    const d = manualDrafts.get(id) ?? { note: manualOf(k)?.note ?? '' };
+    manualDrafts.set(id, { ...d, result: b.dataset.result });
+    redraw();
+    detailEl.querySelector(`.manual[data-case="${CSS.escape(id)}"] .manual-input`)?.focus();
+  });
+  const input = el.querySelector('.manual-input');
+  if (input) input.oninput = () => {
+    const d = manualDrafts.get(id); d.note = input.value;
+    const btn = el.querySelector('[data-manual="save"]');
+    btn.disabled = d.result !== 'Passed' && !d.note.trim();
+  };
+  el.querySelectorAll('[data-manual]').forEach(b => b.onclick = () => {
+    const what = b.dataset.manual;
+    if (what === 'edit') { const m = manualOf(k); manualDrafts.set(id, { result: m.result, note: m.note }); redraw(); }
+    if (what === 'cancel') { manualDrafts.delete(id); redraw(); }
+    if (what === 'save') { const d = manualDrafts.get(id); save(d.result, d.note); }
+    if (what === 'clear' && confirm(`Remove your result for ${short(id)}?`)) save(null, '');
+  });
 };
 
 // --- Right: next step, results, report, activity -----------------------------------------
@@ -350,7 +554,7 @@ const renderSide = () => {
   const running = isRunning(story.key);
   sideTab = sideTab ?? (running ? 'activity' : story.stage === 'drafted' ? 'report' : 'results');
   const tabs = [['results', 'Results', false], ['report', 'Report', Boolean(story.report?.draft && !story.report.posted)], ['activity', 'Activity', running]];
-  const next = nextCard();
+  const next = sideTab === 'report' && story.next.action === 'report-post' ? '' : nextCard();
   sideEl.innerHTML = `
     <nav class="tabs">${tabs.map(([id, label, dot]) => `<button data-tab="${id}" class="${sideTab === id ? 'on' : ''}">${esc(label)}${dot ? '<span class="tab-dot" aria-label="needs attention"></span>' : ''}</button>`).join('')}</nav>
     <div class="pane-scroll"><div class="side-body" id="side-body"></div></div>
@@ -376,50 +580,111 @@ const sideResults = (el) => {
     <p class="run-meta">Run ${esc(fmt(r.runAt))}. ${r.row ? `Sheet row ${esc(r.row.sheetRow)}: ${statePill(r.row.sheetState)}` : 'Sheet row left unchanged.'}</p>
     ${[...r.cases].sort((a, b) => (RANK[a.status] ?? 9) - (RANK[b.status] ?? 9)).map(k => `
       <div class="result-row is-${esc(k.status)}">
-        <div class="head">${icon({ passed: 'check', failed: 'cross', blocked: 'alert', flaky: 'alert' }[k.status] ?? 'info')}<span class="id">${esc(short(k.id))}</span><span class="pill ${CASE_CLS[k.status] ?? ''}">${esc(k.status === 'not-automated' ? 'manual' : k.status)}</span>${k.uncertain ? '<span class="pill warn">uncertain</span>' : ''}</div>
+        <div class="head">${icon({ passed: 'check', failed: 'cross', blocked: 'alert', flaky: 'alert' }[k.status] ?? 'info')}<span class="id">${esc(short(k.id))}</span>${k.manual ? `${statePill(k.manual.result)}<span class="pill">by hand</span>` : `<span class="pill ${CASE_CLS[k.status] ?? ''}">${esc(k.status === 'not-automated' ? 'manual' : k.status)}</span>`}${k.uncertain ? '<span class="pill warn">uncertain</span>' : ''}</div>
         <div style="margin-top:3px">${esc(k.title)}</div>
         ${k.status === 'failed' || k.status === 'blocked' ? `<div class="case-detail">${k.expected ? `<b>Expected</b> ${esc(k.expected)}<br>` : ''}${k.actual ? `<b>Actual</b> ${esc(k.actual)}` : ''}</div>` : ''}
-        ${k.notes ? `<div class="case-detail">${esc(k.notes)}</div>` : ''}
+        ${k.notes && !k.manual ? `<div class="case-detail">${esc(k.notes)}</div>` : ''}
+        ${k.manual?.result === 'Passed' && k.manual.note ? `<div class="case-detail">${esc(k.manual.note)}</div>` : ''}
         ${k.reportedAs ? `<div class="case-detail"><b>Reported</b> ${esc(k.reportedAs.type)} on ${esc(k.reportedAs.issue)}</div>` : ''}
       </div>`).join('')}`;
 };
 
-// The sheet table of a drafted report: cells marked "needs permission" become checkboxes.
-const COLUMN = { 'Tester': 'I', 'Test result': 'J', 'Test date': 'K', 'Comment / bug key': 'L' };
-const permissionCells = (md) => {
-  const lines = md.split('\n'); const out = [];
-  for (let i = 0; i < lines.length; i++) {
-    if (!/^\| Tab \| Row \|/.test(lines[i])) continue;
-    const head = lines[i].split('|').map(s => s.trim());
-    for (let j = i + 2; j < lines.length && lines[j].startsWith('|'); j++) {
-      const cells = lines[j].split('|').map(s => s.trim());
-      const row = cells[head.indexOf('Row')];
-      head.forEach((h, idx) => { if (COLUMN[h] && /needs permission/i.test(cells[idx] ?? '')) out.push({ cell: `${COLUMN[h]}${row}`, column: h, change: cells[idx].replace(/\(needs permission\)/i, '').trim() }); });
+// report.md, split into what it would post: "## Jira: …" sections, the "## Sheet" table, and the
+// rest (intro, reminders), which is never posted.
+const parseReport = (md) => {
+  const parts = md.split(/^## /m);
+  const intro = parts.shift().replace(/^# .*\n/, '').trim();
+  const jira = [], notes = intro ? [intro] : []; let sheet = null, posted = null;
+  for (const part of parts) {
+    const nl = part.indexOf('\n');
+    const head = (nl < 0 ? part : part.slice(0, nl)).trim(), body = nl < 0 ? '' : part.slice(nl + 1).trim();
+    if (/^Jira\b/.test(head)) {
+      const kind = /\bbug\b/i.test(head) ? 'bug' : /comment/i.test(head) ? 'comment' : 'other';
+      const meta = head.replace(/^Jira:?\s*/, '').replace(/^(new )?bug,?\s*/i, '').replace(/^comment\s*/i, '');
+      // A Bug is titled by its summary, which then isn't repeated in the body.
+      const summary = kind === 'bug' ? body.match(/^\*\*Summary:\*\*\s*(.+)$/m)?.[1] : null;
+      jira.push({ kind, meta, title: summary ?? null, body: summary ? body.replace(/^\*\*Summary:\*\*.*\n+/m, '') : body });
     }
+    else if (/^Sheet\b/.test(head)) sheet = parseSheet(body);
+    else if (/^Posted\b/.test(head)) posted = body;
+    else notes.push(`## ${head}\n${body}`);
   }
-  return out;
+  // Bugs are posted before the comment that refers to them (report, section 5).
+  jira.sort((a, b) => (a.kind === 'bug' ? 0 : 1) - (b.kind === 'bug' ? 0 : 1));
+  return { jira, sheet, posted, notes };
 };
+const COLUMN = { 'Tester': 'I', 'Test result': 'J', 'Test date': 'K', 'Comment / bug key': 'L' };
+const parseSheet = (body) => {
+  const lines = body.split('\n');
+  const at = lines.findIndex(l => /^\| Tab \| Row \|/.test(l));
+  if (at < 0) return { rows: [], rest: body };
+  const split = (l) => l.split('|').slice(1, -1).map(c => c.trim());
+  const head = split(lines[at]);
+  let i = at + 2; const rows = [];
+  for (; i < lines.length && lines[i].startsWith('|'); i++) {
+    const c = split(lines[i]);
+    rows.push({ tab: c[0], row: c[1], cells: head.slice(2).map((h, j) => {
+      const raw = c[j + 2] ?? '';
+      const needs = /needs permission/i.test(raw);
+      const clean = raw.replace(/\(needs permission\)/i, '').trim();
+      const [from, to] = clean.includes('→') ? clean.split(/\s*→\s*/, 2) : [clean, null];
+      return { column: h, cell: COLUMN[h] ? `${COLUMN[h]}${c[1]}` : null, from, to, needs };
+    }) });
+  }
+  return { rows, rest: [...lines.slice(0, at), ...lines.slice(i)].join('\n').trim() };
+};
+const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
 const sideReport = (el) => {
   const text = story.report?.text;
-  if (!text) { el.innerHTML = '<p class="muted">No report yet.</p>'; return; }
+  if (!text) { el.innerHTML = '<p class="muted">No report yet. Drafting one shows here exactly what would be posted, before anything is.</p>'; return; }
   const { posted, draft } = story.report;
+  if (!draft) { el.innerHTML = `<p class="small muted">A note, not a draft: nothing here would be posted.</p><div class="md">${markdown(text)}</div>`; return; }
   const busy = isRunning(story.key);
-  const perms = posted || !draft ? [] : permissionCells(text);
+  const r = parseReport(text);
+  const cells = r.sheet?.rows.flatMap(x => x.cells.filter(c => c.to !== null)) ?? [];
+  const bugs = r.jira.filter(j => j.kind === 'bug').length, comments = r.jira.length - bugs;
+  const jiraWhat = [bugs && plural(bugs, 'Bug'), comments && plural(comments, 'comment')].filter(Boolean).join(' and ');
+  const summary = [jiraWhat && `${jiraWhat} to Jira`, cells.length && `${plural(cells.length, 'cell')} in the sheet`].filter(Boolean).join(', and writes ');
+  const KIND = { bug: ['bug', 'New Bug'], comment: ['comment', 'Comment'], other: ['ticket', 'Jira'] };
   el.innerHTML = `
-    ${posted ? '<p><span class="pill ok">Posted</span> <span class="small muted">Jira and the sheet are updated.</span></p>'
-      : draft ? `<div class="alert alert-info">${icon('review')}<div>
-          <b>Review the draft.</b> Nothing is posted until you approve; approving posts exactly this draft.
-          ${perms.length ? `<div class="alert-sub">These cells already hold a value. Tick the ones that may be overwritten; unticked cells keep their value.</div>
-            ${perms.map(p => `<label class="perm"><input type="checkbox" value="${esc(p.cell)}"><span><code>${esc(p.cell)}</code> ${esc(p.column)}: ${esc(p.change)}</span></label>`).join('')}` : ''}
-          <div style="display:flex;gap:8px;margin-top:10px"><button class="primary" id="approve" ${busy ? 'disabled' : ''}>${icon('send')} Approve & post</button><button data-action="report-draft" ${busy ? 'disabled' : ''}>${icon('draft')} Redraft</button></div>
-        </div></div>`
-      : '<p class="small muted">A note, not a draft: nothing here would be posted.</p>'}
-    <div class="md">${markdown(text)}</div>`;
+    ${posted
+      ? `<div class="alert alert-ok">${icon('check')}<div><b>Posted.</b> Jira and the sheet are updated.${r.posted ? `<div class="md posted-md">${markdown(r.posted)}</div>` : ''}</div></div>`
+      : `<div class="alert alert-info">${icon('review')}<div><b>Nothing is posted yet.</b> Approving ${summary ? `posts ${esc(summary)}` : 'posts nothing'}: exactly what is below.</div></div>`}
+
+    ${r.jira.length ? `<h3 class="post-group">${posted ? 'Posted to Jira' : 'To Jira'}</h3>` : ''}
+    ${r.jira.map((j, n) => `
+      <article class="post">
+        <header class="post-head"><span class="post-icon post-${j.kind}">${icon(KIND[j.kind][0])}</span>
+          <div><div class="post-kind">${n + 1}. ${KIND[j.kind][1]}${j.title && j.meta ? ` · ${esc(j.meta)}` : ''}</div><div class="post-title">${esc(j.title ?? (j.meta ? j.meta[0].toUpperCase() + j.meta.slice(1) : KIND[j.kind][1]))}</div></div></header>
+        <div class="md post-body">${markdown(j.body)}</div>
+      </article>`).join('')}
+
+    ${r.sheet?.rows.length ? `<h3 class="post-group">${posted ? 'Written to the sheet' : 'To the sheet'}</h3>
+      ${r.sheet.rows.map(row => `
+        <article class="post">
+          <header class="post-head"><span class="post-icon">${icon('table')}</span><div><div class="post-kind">${esc(row.tab)}</div><div class="post-title">Row ${esc(row.row)}</div></div></header>
+          <div class="cells">${row.cells.map(c => `
+            <div class="cell-row ${c.to === null ? 'same' : ''}">
+              <span class="cell-col">${esc(c.column)}</span>
+              <span class="cell-val">${c.to === null
+                ? `<span class="muted">${esc(c.from || 'empty')} · stays</span>`
+                : `${c.from && !/^\(?empty\)?$/i.test(c.from) ? `<s>${esc(c.from)}</s> ${icon('back', 'flip')} ` : ''}<b>${esc(c.to)}</b>`}
+                ${c.needs && !posted ? `<label class="perm"><input type="checkbox" value="${esc(c.cell)}"> Allow overwriting ${esc(c.cell)}</label>` : ''}</span>
+            </div>`).join('')}</div>
+        </article>`).join('')}
+      ${r.sheet.rest ? `<div class="md small">${markdown(r.sheet.rest)}</div>` : ''}` : ''}
+
+    ${r.notes.length ? `<details class="notes"><summary>Notes for you (not posted)</summary><div class="md">${markdown(r.notes.join('\n\n'))}</div></details>` : ''}
+
+    ${!posted ? `<div class="approve-bar">
+      ${cells.some(c => c.needs) ? '<p class="small muted">A cell that already holds a value keeps it unless you allow overwriting it above.</p>' : ''}
+      <div class="buttons"><button class="primary" id="approve" ${busy ? 'disabled' : ''}>${icon('send')} Approve & post</button><button data-action="report-draft" ${busy ? 'disabled' : ''}>${icon('draft')} Redraft</button></div>
+    </div>` : ''}`;
   const approve = $('approve');
   if (approve) approve.onclick = () => {
     const permittedCells = [...el.querySelectorAll('.perm input:checked')].map(i => i.value);
-    const msg = `Post the report for ${story.key} to Jira and the sheet now?${permittedCells.length ? `\n\nOverwrite allowed: ${permittedCells.join(', ')}` : ''}`;
+    const msg = `Post ${summary || 'this report'} for ${story.key} now?${permittedCells.length ? `\n\nOverwrite allowed: ${permittedCells.join(', ')}` : ''}`;
     if (confirm(msg)) runAction('report-post', { permittedCells });
   };
   el.querySelectorAll('[data-action]').forEach(b => b.onclick = () => runAction(b.dataset.action));
@@ -436,21 +701,28 @@ const sideActivity = (el) => {
     <div class="log" id="log"></div>`;
   const log = $('log');
   const add = (e) => {
-    const d = document.createElement('div');
-    if (e.type === 'tool') { d.className = 'tool'; d.innerHTML = `${icon('tool')}<span>${esc(e.name)}${e.detail ? `: ${esc(e.detail)}` : ''}</span>`; }
-    else if (e.type === 'result') { d.className = 'result'; d.innerHTML = `${icon('check')}<span>${esc(e.text)}</span>`; }
-    else if (e.type === 'stderr') { d.className = 'err'; d.textContent = e.text; }
-    else if (e.type === 'end') { d.className = e.state === 'done' ? 'result' : 'err'; d.innerHTML = `${icon(e.state === 'done' ? 'check' : 'cross')}<span>${e.state === 'done' ? 'Finished' : 'Stopped or failed'}</span>`; }
-    else d.textContent = e.text ?? '';
-    log.appendChild(d);
+    log.appendChild(logLine(e));
     const scroller = log.closest('.pane-scroll'); if (scroller) scroller.scrollTop = scroller.scrollHeight;
   };
   stream?.close();
   stream = new EventSource(`/api/jobs/${job.id}/events`);
-  stream.onmessage = (m) => { const e = JSON.parse(m.data); add(e); if (e.type === 'end') { stream.close(); refresh(); } };
+  // A finished job replays its log, end included; only a run watched live refreshes the panes when it ends,
+  // or the refresh would reopen this stream and replay the end again, forever.
+  const live = job.state === 'running';
+  stream.onmessage = (m) => { const e = JSON.parse(m.data); add(e); if (e.type === 'end') { stream.close(); if (live) refresh(); } };
   stream.onerror = () => stream.close();
   const stop = $('stop');
   if (stop) stop.onclick = () => api(`/api/jobs/${job.id}/stop`, { method: 'POST' });
+};
+
+const logLine = (e) => {
+  const d = document.createElement('div');
+  if (e.type === 'tool') { d.className = 'tool'; d.innerHTML = `${icon('tool')}<span>${esc(e.name)}${e.detail ? `: ${esc(e.detail)}` : ''}</span>`; }
+  else if (e.type === 'result') { d.className = 'result'; d.innerHTML = `${icon('check')}<span>${esc(e.text)}</span>`; }
+  else if (e.type === 'stderr') { d.className = 'err'; d.textContent = e.text; }
+  else if (e.type === 'end') { d.className = e.state === 'done' ? 'result' : 'err'; d.innerHTML = `${icon(e.state === 'done' ? 'check' : 'cross')}<span>${e.state === 'done' ? 'Finished' : 'Stopped or failed'}</span>`; }
+  else d.textContent = e.text ?? '';
+  return d;
 };
 
 const runAction = async (action, body = {}) => {
@@ -500,7 +772,7 @@ const render = () => {
 };
 const route = async () => {
   const key = location.hash.replace(/^#\/?/, '').split('/')[0] || null;
-  if (key !== story?.key) { sideTab = null; detailEl.scrollTop = 0; }
+  if (key !== story?.key) { sideTab = null; detailEl.scrollTop = 0; manualDrafts.clear(); }
   if (!overview) await loadOverview();
   await loadStory(key);
   render();

@@ -48,7 +48,12 @@ const sheetRow = (text) => {
   return { tier: get('Test tier'), lane: get('Jira lane') };
 };
 
+// A manual result entered after the report was posted needs a new report.
+const manualAfterReport = (f) => f.report?.posted && (f.results?.cases ?? []).some(c => c.manual?.at && c.manual.at > f.report.at);
+
 const stageOf = (f) => {
+  // Never 'drafted' then: the posted report.md still holds the old drafts, which must not be posted again.
+  if (manualAfterReport(f)) return 'tested';
   if (f.report?.posted) return 'reported';
   if (f.report?.draft) return 'drafted';
   if (f.results) return 'tested';
@@ -57,17 +62,31 @@ const stageOf = (f) => {
   return 'none';
 };
 
+// Manual cases of the plan that have no result from the tester yet.
+const manualOpen = (s) => (s.cases?.cases ?? []).filter(c => c.automation !== 'e2e' && !s.results?.cases?.find(r => r.id === c.id)?.manual).length;
+
 // What the tester does next for a story, as a label and the action the UI offers.
 const nextStep = (s) => {
   const e2e = s.cases?.cases?.filter(c => c.automation === 'e2e').length ?? 0;
   switch (s.stage) {
     case 'collected': return { label: 'Prepare the test plan', action: 'prepare' };
-    case 'prepared': return e2e ? { label: 'Run the tests', action: 'test' } : { label: 'No e2e cases: nothing to run', action: null };
-    case 'tested': return s.results?.row ? { label: 'Draft the report', action: 'report-draft' } : { label: 'Nothing automated: row left unchanged', action: null };
+    case 'prepared': return e2e ? { label: 'Run the tests', action: 'test' } : { label: `${manualOpen(s)} manual cases to test`, action: null };
+    case 'tested': {
+      if (s.results?.row) return { label: 'Draft the report', action: 'report-draft' };
+      const open = manualOpen(s);
+      return open ? { label: `${open} manual case${open > 1 ? 's' : ''} to test`, action: null } : { label: 'Nothing automated: row left unchanged', action: null };
+    }
     case 'drafted': return { label: 'Review and approve the report', action: 'report-post' };
     case 'reported': return { label: 'Done. Move the ticket in Jira by hand', action: null };
     default: return { label: '', action: null };
   }
+};
+
+// Posted only when a "Posted" section follows the last draft: a redraft after posting is a new draft.
+const reportState = (text) => {
+  const last = (re) => Math.max(-1, ...[...text.matchAll(re)].map(m => m.index));
+  const draftAt = last(/^## (Jira|Sheet)\b/gm), postedAt = last(/^## Posted/gm);
+  return { draft: draftAt >= 0, posted: postedAt > draftAt };
 };
 
 const readStory = (key, full = false) => {
@@ -80,7 +99,7 @@ const readStory = (key, full = false) => {
     cases: readJson(join(dir, 'cases.json')),
     results: readJson(join(dir, 'results.json')),
     // A report.md counts as a draft only when it holds what would be posted (a Jira or Sheet section).
-    report: reportText ? { posted: /^## Posted/m.test(reportText), draft: /^## (Jira|Sheet)\b/m.test(reportText), text: full ? reportText : undefined, at: mtime(join(dir, 'report.md')) } : null,
+    report: reportText ? { ...reportState(reportText), text: full ? reportText : undefined, at: mtime(join(dir, 'report.md')) } : null,
   };
   const testFile = `tests/${key.toLowerCase()}.e2e.ts`;
   s.testFile = existsSync(join(ROOT, testFile)) ? testFile : null;
@@ -101,7 +120,7 @@ const listStories = () => {
       status: s.source?.status ?? null, tier: s.source?.tier ?? null, lane: s.source?.lane ?? s.source?.status ?? null, sheetRows: s.source?.sheetRows ?? [],
       topic: s.cases?.session?.topic ?? s.source?.session?.match(/topic (.*)$/)?.[1] ?? null,
       collectedAt: s.source?.collectedAt ?? null,
-      counts: { cases: cases.length, e2e: cases.filter(c => c.automation === 'e2e').length, open: s.cases?.openQuestions?.length ?? 0 },
+      counts: { cases: cases.length, e2e: cases.filter(c => c.automation === 'e2e').length, open: s.cases?.openQuestions?.length ?? 0, manual: cases.length - cases.filter(c => c.automation === 'e2e').length, manualOpen: manualOpen(s) },
       summaryCounts: s.results?.summary ?? null,
       rowState: s.results?.row?.sheetState ?? null,
       reported: Boolean(s.report?.posted),
@@ -127,8 +146,73 @@ const overview = () => {
     session: config?.session ? { topic: config.session.topic, stories: config.session.stories, startedAt: config.session.startedAt } : null,
     qaAccess: qaAccess(),
     stories: listStories(),
+    jira: readJson(join(CASES, '.status.json')),
+    scope: readJson(join(CASES, '.scope.json')),
     jobs: [...jobs.values()].map(publicJob),
   };
+};
+
+// --- Manual results ---------------------------------------------------------------------
+
+// The tester's verdict on a manual case, recorded in results.json the way /test records a run, so
+// /report treats it like any other result. The mapping and the ticket rule come from context.md.
+const MANUAL = {
+  'Passed': { status: 'passed', classification: null },
+  'Passed with remarks': { status: 'failed', classification: 'app-defect', breaksAcceptance: false },
+  'Failed': { status: 'failed', classification: 'app-defect', breaksAcceptance: true },
+  'Blocked': { status: 'blocked', classification: 'environment' },
+  'Not testable': { status: 'blocked', classification: 'environment', uncertain: true },
+};
+// context.md: "the worst case result counts, in this order: Failed, Blocked, Not testable, Passed with remarks, Passed."
+const WORST = ['Failed', 'Blocked', 'Not testable', 'Passed with remarks', 'Passed'];
+
+const recordManual = (key, { caseId, result, note }) => {
+  const dir = join(CASES, key);
+  const plan = readJson(join(dir, 'cases.json'));
+  const planned = plan?.cases?.find(c => c.id === caseId);
+  if (!planned) throw new Error(`${caseId} isn't in the test plan`);
+  if (planned.automation === 'e2e') throw new Error(`${caseId} is an e2e case: its result comes from the test run`);
+  if (result && !MANUAL[result]) throw new Error(`Unknown result ${result}`);
+  note = String(note ?? '').trim();
+  if (result && result !== 'Passed' && !note) throw new Error(`Say what happened: a ${result} result needs a note`);
+
+  // A story that was never run gets a results.json with every case not automated, as /test writes it.
+  const results = readJson(join(dir, 'results.json')) ?? {
+    story: { key, url: plan.story.url, statusCategory: plan.story.statusCategory },
+    session: plan.session,
+    runAt: new Date().toISOString(),
+    command: 'manual results from the testing UI',
+    environment: null,
+    cases: plan.cases.map(c => ({ id: c.id, title: c.title, acRefs: c.acRefs, sheetTab: c.sheetTab, sheetRow: c.sheetRow, status: 'not-automated', classification: null, uncertain: false, sheetState: null, testLocation: null, notes: c.manualReason ?? '' })),
+  };
+  let rc = results.cases.find(c => c.id === caseId);
+  if (!rc) { rc = { id: caseId, title: planned.title, acRefs: planned.acRefs, sheetTab: planned.sheetTab, sheetRow: planned.sheetRow }; results.cases.push(rc); }
+  for (const k of ['status', 'classification', 'breaksAcceptance', 'uncertain', 'sheetState', 'actual', 'expected', 'failedStep', 'manual']) delete rc[k];
+  if (result) {
+    const m = MANUAL[result];
+    Object.assign(rc, { status: m.status, classification: m.classification, uncertain: m.uncertain ?? false, sheetState: result,
+      manual: { result, note, tester: results.session?.tester ?? null, at: new Date().toISOString() } });
+    if (m.breaksAcceptance !== undefined) rc.breaksAcceptance = m.breaksAcceptance;
+    if (result !== 'Passed') Object.assign(rc, { expected: (planned.expected ?? []).join('; '), actual: note, failedStep: 'tested by hand' });
+  } else {
+    Object.assign(rc, { status: 'not-automated', classification: null, uncertain: false, sheetState: null });
+  }
+
+  // The ticket's row: the worst result of the cases that have one. A manual-only story gets its
+  // row once every manual case has a result, so a half-tested ticket isn't reported.
+  const withState = results.cases.filter(c => c.sheetState && !['not-automated', 'skipped'].includes(c.status));
+  const manualLeft = plan.cases.filter(c => c.automation !== 'e2e' && !results.cases.find(r => r.id === c.id)?.manual).length;
+  const anyE2e = results.cases.some(c => c.sheetState && !c.manual);
+  const rank = (st) => { const i = WORST.indexOf(st); return i < 0 ? 1.5 : i; };
+  const worst = withState.sort((a, b) => rank(a.sheetState) - rank(b.sheetState))[0];
+  const rowCase = plan.cases.find(c => c.sheetRow);
+  results.row = worst && rowCase && (anyE2e || !manualLeft)
+    ? { sheetTab: rowCase.sheetTab, sheetRow: rowCase.sheetRow, sheetState: worst.sheetState, basis: withState.filter(c => c.sheetState === worst.sheetState).map(c => c.id) }
+    : null;
+  const count = (st) => results.cases.filter(c => c.status === st).length;
+  results.summary = { passed: count('passed'), failed: count('failed'), flaky: count('flaky'), skipped: count('skipped'), blocked: count('blocked'), notAutomated: count('not-automated') };
+  writeFileSync(join(dir, 'results.json'), JSON.stringify(results, null, 2) + '\n');
+  return readStory(key, true);
 };
 
 // --- Running the skills through Claude Code --------------------------------------------
@@ -174,18 +258,57 @@ ACTIONS.prepare = (keys) => ({
   allowed: PREPARE_TOOLS, disallowed: NO_CONNECTORS,
 });
 
+// Sync: collect the session's topic again, then the Jira half of /status into .status.json.
+const STATUS_JSON = `{ "checkedAt": "<ISO>", "toMove": [{ "key", "summary", "tab", "row", "result", "testDate", "jira", "moveTo" }], "retest": [{ "key", "tab", "row", "result", "testDate", "jira" }], "noMove": [{ "key", "tab", "row", "result" }], "flags": [{ "key", "tab", "row", "tester", "sheet", "jira", "flag" }] }`;
+ACTIONS.sync = (topic) => ({
+  title: `Sync session ${topic}`,
+  prompt: `/collect topic:"${topic}"`,
+  system: `${HEADLESS} This is a sync of the current session, started by the tester from the testing UI. Collect the topic "${topic}" again and add to the current session: don't start a new one and don't ask to confirm the scope, the tester confirmed it in advance. Only when it would add more than 10 stories that aren't in the session yet, stop before collecting and list them. Afterwards, do step 6 of .claude/skills/status/SKILL.md ("To move in Jira" and the other sheet-vs-Jira flags, for every row of the session's tester with a result) and write the findings to test-cases/.status.json as ${STATUS_JSON}, with dates as DD-MM-YYYY. Read only: never write to the sheet or Jira. End with a short summary: stories added, criteria that changed, tickets to move.`,
+  allowed: READ_TOOLS, disallowed: WRITE_TOOLS,
+});
+// A new session, in two runs: the scope first (nothing written but .scope.json), then the collect itself.
+const SCOPE_JSON = `{ "topic", "checkedAt": "<ISO>", "stories": [{ "key", "summary", "status", "rows": [<row numbers>] }], "missingName": [{ "key", "tab", "row" }], "othersRows": [{ "key", "tab", "row", "tester" }], "skipped": [{ "key", "tab", "row", "reason" }], "notes": "<anything odd, or empty>" }`;
+ACTIONS['session-scope'] = (topic) => ({
+  title: `Check the scope of ${topic}`,
+  prompt: `/collect topic:"${topic}"`,
+  system: `${HEADLESS} The tester wants to start a new session on topic "${topic}" from the testing UI. Do steps 1 to 3 of collect only: resolve the scope, then write it to test-cases/.scope.json as ${SCOPE_JSON} and stop. Don't write source.md and don't change config.json: the tester confirms the scope in the UI first. If the topic matches no sheet rows, say so in "notes" with the Jira search you would offer, and leave "stories" empty.`,
+  allowed: READ_TOOLS, disallowed: WRITE_TOOLS,
+});
+ACTIONS['session-start'] = (topic, keys) => ({
+  title: `Start session ${topic}`,
+  prompt: `/collect topic:"${topic}"`,
+  system: `${HEADLESS} The tester confirmed this scope in the testing UI at ${new Date().toISOString()}: ${keys.join(', ')}. Start a new session on topic "${topic}" (it replaces the session block in config.json; story folders stay) and collect exactly these stories. If the scope differs now from that list, stop without collecting and explain. Read only on Jira and the sheet.`,
+  allowed: READ_TOOLS, disallowed: WRITE_TOOLS,
+});
+
 const jobs = new Map();
 const QA_JOB = 'QA-ACCESS';
 const publicJob = (j) => ({ id: j.id, key: j.key, keys: j.keys, action: j.action, title: j.title, state: j.state, startedAt: j.startedAt, endedAt: j.endedAt, result: j.result });
 const busy = (key) => [...jobs.values()].some(j => j.state === 'running' && j.keys.includes(key));
 
+// Session jobs rewrite source.md and config.json, so they hold every session story while they run.
+const SESSION_JOB = 'SESSION';
+const sessionBusy = () => [...jobs.values()].some(j => j.state === 'running' && j.key === SESSION_JOB);
+const startSessionJob = (action, topic, keys = []) => {
+  if (sessionBusy()) throw new Error('A sync or session run is already going');
+  const config = readJson(join(CASES, 'config.json'));
+  const held = action === 'session-scope' ? [] : [...new Set([...(config?.session?.stories ?? []), ...keys])];
+  const taken = held.filter(busy);
+  if (taken.length) throw new Error(`Wait for the runs on ${taken.join(', ')} to finish`);
+  return launch(SESSION_JOB, held, action, ACTIONS[action](topic, keys));
+};
+
 const startJob = (keys, action, body) => {
+  if (sessionBusy()) throw new Error('Wait for the sync to finish');
   const spec = action === 'prepare' ? ACTIONS.prepare(keys) : ACTIONS[action]?.(keys[0], body);
   if (!spec) throw new Error(`Unknown action ${action}`);
   const taken = keys.filter(busy);
   if (taken.length) throw new Error(`Already running for ${taken.join(', ')}`);
+  return launch(keys.length === 1 ? keys[0] : 'BATCH', keys, action, spec);
+};
+
+const launch = (key, keys, action, spec) => {
   mkdirSync(JOBS_DIR, { recursive: true });
-  const key = keys.length === 1 ? keys[0] : 'BATCH';
   const id = `${Date.now()}-${key}-${action}`;
   const job = { id, key, keys, action, title: spec.title, state: 'running', startedAt: new Date().toISOString(), endedAt: null, result: null, events: [], listeners: new Set(), log: join(JOBS_DIR, `${id}.jsonl`) };
   jobs.set(id, job);
@@ -280,6 +403,30 @@ const server = createServer(async (req, res) => {
       const keys = [...new Set((await readBody(req)).keys ?? [])].filter(k => KEY.test(k) && existsSync(join(CASES, k, 'source.md')));
       if (!keys.length) return send(res, 400, { error: 'No collected stories selected' });
       return send(res, 202, startJob(keys, 'prepare'));
+    }
+    if ((m = p.match(/^\/api\/stories\/([A-Z0-9-]+)\/manual$/)) && req.method === 'POST' && KEY.test(m[1])) {
+      if (busy(m[1]) || sessionBusy()) return send(res, 409, { error: 'Wait for the run to finish' });
+      return send(res, 200, recordManual(m[1], await readBody(req)));
+    }
+    if (p === '/api/sync' && req.method === 'POST') {
+      const topic = readJson(join(CASES, 'config.json'))?.session?.topic;
+      if (!topic) return send(res, 400, { error: 'No session to sync: start one first' });
+      return send(res, 202, startSessionJob('sync', topic));
+    }
+    if (p === '/api/session/scope' && req.method === 'POST') {
+      const topic = String((await readBody(req)).topic ?? '').trim();
+      if (!topic || /["\n]/.test(topic)) return send(res, 400, { error: 'Give a topic' });
+      return send(res, 202, startSessionJob('session-scope', topic));
+    }
+    if (p === '/api/session/start' && req.method === 'POST') {
+      const scope = readJson(join(CASES, '.scope.json'));
+      const keys = [...new Set((await readBody(req)).keys ?? [])].filter(k => KEY.test(k) && scope?.stories?.some(s => s.key === k));
+      if (!scope || !keys.length) return send(res, 400, { error: 'Check the scope first' });
+      return send(res, 202, startSessionJob('session-start', scope.topic, keys));
+    }
+    if ((m = p.match(/^\/api\/jobs\/([\w-]+)$/))) {
+      const job = jobs.get(m[1]);
+      return job ? send(res, 200, publicJob(job)) : send(res, 404, { error: 'not found' });
     }
     if (p === '/api/qa-access' && req.method === 'POST') return send(res, 202, startQaAccess());
     if ((m = p.match(/^\/api\/jobs\/([\w-]+)\/events$/))) {
