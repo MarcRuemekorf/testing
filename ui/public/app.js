@@ -126,6 +126,23 @@ const renderSettings = () => {
 };
 $('settings-open').onclick = () => { renderSettings(); settings.showModal(); };
 
+// --- Confirmation modal, in place of the browser's confirm() --------------------------------
+
+const confirmDlg = $('confirm');
+const ask = ({ title, body = '', ok, okIcon = 'check', danger = false }) => new Promise((resolve) => {
+  $('confirm-title').textContent = title;
+  $('confirm-body').innerHTML = body;
+  const okBtn = $('confirm-ok');
+  okBtn.innerHTML = `${icon(okIcon)} ${esc(ok)}`;
+  okBtn.classList.toggle('danger', danger);
+  const done = (answer) => { confirmDlg.close(); resolve(answer); };
+  okBtn.onclick = () => done(true);
+  $('confirm-cancel').onclick = () => done(false);
+  confirmDlg.oncancel = (e) => { e.preventDefault(); done(false); }; // Escape
+  confirmDlg.showModal();
+  $('confirm-cancel').focus(); // the safe choice has focus
+});
+
 // --- Session dialog: a new session (topic → scope → confirm) and the log of a sync ---------
 
 const sessionDlg = $('session');
@@ -524,7 +541,7 @@ const bindManual = (el) => {
     if (what === 'edit') { const m = manualOf(k); manualDrafts.set(id, { result: m.result, note: m.note }); redraw(); }
     if (what === 'cancel') { manualDrafts.delete(id); redraw(); }
     if (what === 'save') { const d = manualDrafts.get(id); save(d.result, d.note); }
-    if (what === 'clear' && confirm(`Remove your result for ${short(id)}?`)) save(null, '');
+    if (what === 'clear') ask({ title: `Remove your result for ${short(id)}?`, body: `<p>${esc(k.title)}</p><p class="small muted">The case goes back to having no result.</p>`, ok: 'Remove result', okIcon: 'cross', danger: true }).then(yes => yes && save(null, ''));
   });
 };
 
@@ -695,8 +712,19 @@ const sideReport = (el) => {
   if (approve) approve.onclick = () => {
     const permittedCells = [...el.querySelectorAll('.perm input:checked')].map(i => i.value);
     const pending = getFeedback().length;
-    const msg = `${pending ? `Your ${plural(pending, 'comment')} ${pending > 1 ? 'are' : 'is'} not applied: posting now posts the draft without ${pending > 1 ? 'them' : 'it'}.\n\n` : ''}Post ${summary || 'this report'} for ${story.key} now?${permittedCells.length ? `\n\nOverwrite allowed: ${permittedCells.join(', ')}` : ''}`;
-    if (confirm(msg)) runAction('report-post', { permittedCells });
+    const lines = [
+      ...r.jira.map(j => `<li>${icon(KIND[j.kind][0])}<span><b>${KIND[j.kind][1]}</b> ${esc(j.title ?? j.meta)}</span></li>`),
+      ...(r.sheet?.rows ?? []).map(row => `<li>${icon('table')}<span><b>Sheet row ${esc(row.row)}</b> ${esc(row.cells.filter(c => c.to !== null).map(c => c.column).join(', ') || 'no changes')}</span></li>`),
+    ];
+    ask({
+      title: `Post the report for ${story.key}?`,
+      body: `
+        ${pending ? `<div class="alert alert-warn">${icon('alert')}<div><b>${plural(pending, 'comment')} not applied.</b> Posting now posts the draft without ${pending > 1 ? 'them' : 'it'}. Redraft first to apply ${pending > 1 ? 'them' : 'it'}.</div></div>` : ''}
+        <p>This posts exactly the draft you reviewed. Jira posts can't be taken back.</p>
+        <ul class="confirm-list">${lines.join('')}</ul>
+        ${permittedCells.length ? `<p class="small">Overwriting allowed: ${permittedCells.map(c => `<code>${esc(c)}</code>`).join(', ')}</p>` : ''}`,
+      ok: 'Post now', okIcon: 'send',
+    }).then(yes => yes && runAction('report-post', { permittedCells }));
   };
   const redraft = $('redraft');
   if (redraft) redraft.onclick = async () => {
@@ -706,6 +734,43 @@ const sideReport = (el) => {
     if (isRunning(story.key)) setFeedback([]);
   };
   bindFeedbackList(el);
+  if (!posted) markFeedback(el, getFeedback());
+};
+
+// Marks each comment's quote in the part of the draft it was made on. A selection can span
+// paragraphs and styles, so text is compared without whitespace and marked node by node.
+const markFeedback = (el, list) => {
+  for (const f of list) {
+    if (!f.quote) continue;
+    const where = [...el.querySelectorAll('[data-where]')].find(n => n.dataset.where === f.where);
+    if (where) markText(where, f.quote, f.comment);
+  }
+};
+const markText = (root, quote, comment) => {
+  const want = quote.replace(/\s+/g, '');
+  if (!want) return;
+  const chars = []; let text = '';
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, { acceptNode: n => n.parentElement.closest('label, button, .fb-mark') ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT });
+  for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+    for (let i = 0; i < n.data.length; i++) if (!/\s/.test(n.data[i])) { text += n.data[i]; chars.push([n, i]); }
+  }
+  const at = text.indexOf(want);
+  if (at < 0) return; // the draft changed since the comment
+  const spans = new Map();
+  for (const [n, i] of chars.slice(at, at + want.length)) {
+    const sp = spans.get(n) ?? { from: i, to: i };
+    sp.from = Math.min(sp.from, i); sp.to = Math.max(sp.to, i);
+    spans.set(n, sp);
+  }
+  // Inner pieces are marked whole, spaces included, so the mark reads as one stretch.
+  const nodes = [...spans.keys()], first = nodes[0], last = nodes.at(-1);
+  for (const [n, { from, to }] of [...spans].reverse()) {
+    const range = document.createRange();
+    range.setStart(n, n === first ? from : 0); range.setEnd(n, n === last ? to + 1 : n.data.length);
+    const mark = document.createElement('mark');
+    mark.className = 'fb-mark'; mark.title = comment;
+    range.surroundContents(mark);
+  }
 };
 
 // --- Feedback on a draft: select text, comment, then redraft with the comments --------------
