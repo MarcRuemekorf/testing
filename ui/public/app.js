@@ -555,6 +555,10 @@ const renderSide = () => {
   sideTab = sideTab ?? (running ? 'activity' : story.stage === 'drafted' ? 'report' : 'results');
   const tabs = [['results', 'Results', false], ['report', 'Report', Boolean(story.report?.draft && !story.report.posted)], ['activity', 'Activity', running]];
   const next = sideTab === 'report' && story.next.action === 'report-post' ? '' : nextCard();
+  // Rebuilt on every change: keep the scroll position while the story and tab stay the same.
+  const view = `${story.key}/${sideTab}`;
+  const scrollTop = sideEl.dataset.view === view ? sideEl.querySelector('.pane-scroll')?.scrollTop ?? 0 : 0;
+  sideEl.dataset.view = view;
   sideEl.innerHTML = `
     <nav class="tabs">${tabs.map(([id, label, dot]) => `<button data-tab="${id}" class="${sideTab === id ? 'on' : ''}">${esc(label)}${dot ? '<span class="tab-dot" aria-label="needs attention"></span>' : ''}</button>`).join('')}</nav>
     <div class="pane-scroll"><div class="side-body" id="side-body"></div></div>
@@ -562,6 +566,7 @@ const renderSide = () => {
   sideEl.querySelectorAll('[data-tab]').forEach(b => b.onclick = () => { sideTab = b.dataset.tab; renderSide(); });
   sideEl.querySelectorAll('.next-card [data-action]').forEach(b => b.onclick = () => runAction(b.dataset.action));
   ({ results: sideResults, report: sideReport, activity: sideActivity })[sideTab]($('side-body'));
+  if (sideTab !== 'activity') sideEl.querySelector('.pane-scroll').scrollTop = scrollTop;
 };
 
 const sideResults = (el) => {
@@ -594,7 +599,7 @@ const sideResults = (el) => {
 const parseReport = (md) => {
   const parts = md.split(/^## /m);
   const intro = parts.shift().replace(/^# .*\n/, '').trim();
-  const jira = [], notes = intro ? [intro] : []; let sheet = null, posted = null;
+  const jira = [], notes = intro ? [intro] : []; let sheet = null, posted = null, applied = null;
   for (const part of parts) {
     const nl = part.indexOf('\n');
     const head = (nl < 0 ? part : part.slice(0, nl)).trim(), body = nl < 0 ? '' : part.slice(nl + 1).trim();
@@ -605,13 +610,14 @@ const parseReport = (md) => {
       const summary = kind === 'bug' ? body.match(/^\*\*Summary:\*\*\s*(.+)$/m)?.[1] : null;
       jira.push({ kind, meta, title: summary ?? null, body: summary ? body.replace(/^\*\*Summary:\*\*.*\n+/m, '') : body });
     }
-    else if (/^Sheet\b/.test(head)) sheet = parseSheet(body);
+    else if (/^Sheet\b/.test(head)) { sheet = parseSheet(body); if (sheet.rest) notes.push(sheet.rest); }
     else if (/^Posted\b/.test(head)) posted = body;
+    else if (/^Feedback applied\b/.test(head)) applied = body;
     else notes.push(`## ${head}\n${body}`);
   }
   // Bugs are posted before the comment that refers to them (report, section 5).
   jira.sort((a, b) => (a.kind === 'bug' ? 0 : 1) - (b.kind === 'bug' ? 0 : 1));
-  return { jira, sheet, posted, notes };
+  return { jira, sheet, posted, notes, applied };
 };
 const COLUMN = { 'Tester': 'I', 'Test result': 'J', 'Test date': 'K', 'Comment / bug key': 'L' };
 const parseSheet = (body) => {
@@ -641,6 +647,7 @@ const sideReport = (el) => {
   const { posted, draft } = story.report;
   if (!draft) { el.innerHTML = `<p class="small muted">A note, not a draft: nothing here would be posted.</p><div class="md">${markdown(text)}</div>`; return; }
   const busy = isRunning(story.key);
+  const fb = getFeedback();
   const r = parseReport(text);
   const cells = r.sheet?.rows.flatMap(x => x.cells.filter(c => c.to !== null)) ?? [];
   const bugs = r.jira.filter(j => j.kind === 'bug').length, comments = r.jira.length - bugs;
@@ -652,9 +659,11 @@ const sideReport = (el) => {
       ? `<div class="alert alert-ok">${icon('check')}<div><b>Posted.</b> Jira and the sheet are updated.${r.posted ? `<div class="md posted-md">${markdown(r.posted)}</div>` : ''}</div></div>`
       : `<div class="alert alert-info">${icon('review')}<div><b>Nothing is posted yet.</b> Approving ${summary ? `posts ${esc(summary)}` : 'posts nothing'}: exactly what is below.</div></div>`}
 
+    ${r.applied && !posted ? `<details class="applied" open><summary>${icon('check')} Your feedback, applied</summary><div class="md">${markdown(r.applied)}</div></details>` : ''}
+
     ${r.jira.length ? `<h3 class="post-group">${posted ? 'Posted to Jira' : 'To Jira'}</h3>` : ''}
     ${r.jira.map((j, n) => `
-      <article class="post">
+      <article class="post" data-where="${esc(`Jira ${n + 1}: ${KIND[j.kind][1]}${j.title ? ` (${j.title})` : j.meta ? ` (${j.meta})` : ''}`)}">
         <header class="post-head"><span class="post-icon post-${j.kind}">${icon(KIND[j.kind][0])}</span>
           <div><div class="post-kind">${n + 1}. ${KIND[j.kind][1]}${j.title && j.meta ? ` · ${esc(j.meta)}` : ''}</div><div class="post-title">${esc(j.title ?? (j.meta ? j.meta[0].toUpperCase() + j.meta.slice(1) : KIND[j.kind][1]))}</div></div></header>
         <div class="md post-body">${markdown(j.body)}</div>
@@ -662,10 +671,10 @@ const sideReport = (el) => {
 
     ${r.sheet?.rows.length ? `<h3 class="post-group">${posted ? 'Written to the sheet' : 'To the sheet'}</h3>
       ${r.sheet.rows.map(row => `
-        <article class="post">
+        <article class="post" data-where="${esc(`Sheet: ${row.tab} row ${row.row}`)}">
           <header class="post-head"><span class="post-icon">${icon('table')}</span><div><div class="post-kind">${esc(row.tab)}</div><div class="post-title">Row ${esc(row.row)}</div></div></header>
           <div class="cells">${row.cells.map(c => `
-            <div class="cell-row ${c.to === null ? 'same' : ''}">
+            <div class="cell-row ${c.to === null ? 'same' : ''}" data-where="${esc(`Sheet row ${row.row}, ${c.column}`)}">
               <span class="cell-col">${esc(c.column)}</span>
               <span class="cell-val">${c.to === null
                 ? `<span class="muted">${esc(c.from || 'empty')} · stays</span>`
@@ -673,22 +682,99 @@ const sideReport = (el) => {
                 ${c.needs && !posted ? `<label class="perm"><input type="checkbox" value="${esc(c.cell)}"> Allow overwriting ${esc(c.cell)}</label>` : ''}</span>
             </div>`).join('')}</div>
         </article>`).join('')}
-      ${r.sheet.rest ? `<div class="md small">${markdown(r.sheet.rest)}</div>` : ''}` : ''}
+` : ''}
 
-    ${r.notes.length ? `<details class="notes"><summary>Notes for you (not posted)</summary><div class="md">${markdown(r.notes.join('\n\n'))}</div></details>` : ''}
+    ${r.notes.length ? `<details class="notes" data-where="Notes (not posted)"><summary>Notes for you (not posted)</summary><div class="md">${markdown(r.notes.join('\n\n'))}</div></details>` : ''}
 
     ${!posted ? `<div class="approve-bar">
       ${cells.some(c => c.needs) ? '<p class="small muted">A cell that already holds a value keeps it unless you allow overwriting it above.</p>' : ''}
-      <div class="buttons"><button class="primary" id="approve" ${busy ? 'disabled' : ''}>${icon('send')} Approve & post</button><button data-action="report-draft" ${busy ? 'disabled' : ''}>${icon('draft')} Redraft</button></div>
+      ${feedbackList()}
+      <div class="buttons"><button class="primary" id="approve" ${busy ? 'disabled' : ''}>${icon('send')} Approve & post</button><button id="redraft" ${busy ? 'disabled' : ''}>${icon('draft')} ${fb.length ? `Redraft with ${plural(fb.length, 'comment')}` : 'Redraft'}</button></div>
     </div>` : ''}`;
   const approve = $('approve');
   if (approve) approve.onclick = () => {
     const permittedCells = [...el.querySelectorAll('.perm input:checked')].map(i => i.value);
-    const msg = `Post ${summary || 'this report'} for ${story.key} now?${permittedCells.length ? `\n\nOverwrite allowed: ${permittedCells.join(', ')}` : ''}`;
+    const pending = getFeedback().length;
+    const msg = `${pending ? `Your ${plural(pending, 'comment')} ${pending > 1 ? 'are' : 'is'} not applied: posting now posts the draft without ${pending > 1 ? 'them' : 'it'}.\n\n` : ''}Post ${summary || 'this report'} for ${story.key} now?${permittedCells.length ? `\n\nOverwrite allowed: ${permittedCells.join(', ')}` : ''}`;
     if (confirm(msg)) runAction('report-post', { permittedCells });
   };
-  el.querySelectorAll('[data-action]').forEach(b => b.onclick = () => runAction(b.dataset.action));
+  const redraft = $('redraft');
+  if (redraft) redraft.onclick = async () => {
+    const feedback = getFeedback();
+    await runAction('report-draft', { feedback });
+    // Kept until the run starts: a refused start leaves the comments in place.
+    if (isRunning(story.key)) setFeedback([]);
+  };
+  bindFeedbackList(el);
 };
+
+// --- Feedback on a draft: select text, comment, then redraft with the comments --------------
+
+// Kept per story in this browser until the redraft starts.
+const fbKey = () => `report-feedback:${story.key}`;
+const getFeedback = () => { try { return JSON.parse(localStorage.getItem(fbKey())) ?? []; } catch { return []; } };
+const setFeedback = (list) => { try { list.length ? localStorage.setItem(fbKey(), JSON.stringify(list)) : localStorage.removeItem(fbKey()); } catch { /* storage unavailable */ } };
+const feedbackList = () => {
+  const fb = getFeedback();
+  return `<div class="feedback">
+    <div class="feedback-head"><span>Your feedback${fb.length ? ` (${fb.length})` : ''}</span><button class="linkish" id="fb-general">Add a general comment</button></div>
+    ${fb.length ? `<ul class="feedback-list">${fb.map((f, i) => `
+      <li><div class="fb-where">${esc(f.where)}</div>
+        ${f.quote ? `<blockquote>${esc(f.quote.length > 220 ? `${f.quote.slice(0, 220)}…` : f.quote)}</blockquote>` : ''}
+        <div class="fb-comment">${esc(f.comment)}</div>
+        <button class="icon-btn fb-remove" data-fb-remove="${i}" aria-label="Remove this comment">${icon('cross')}</button></li>`).join('')}</ul>`
+      : '<p class="small muted">Select text in the draft to comment on it. Redraft then applies your comments.</p>'}
+  </div>`;
+};
+const bindFeedbackList = (el) => {
+  el.querySelectorAll('[data-fb-remove]').forEach(b => b.onclick = () => { const fb = getFeedback(); fb.splice(Number(b.dataset.fbRemove), 1); setFeedback(fb); renderSide(); });
+  const general = $('fb-general');
+  if (general) general.onclick = () => openFeedback({ where: 'The whole report', quote: '' }, general.getBoundingClientRect());
+};
+
+// The Comment button that follows a selection inside a drafted post, and the popover it opens.
+const fbButton = document.createElement('button');
+fbButton.className = 'fb-float primary'; fbButton.hidden = true;
+fbButton.innerHTML = `${icon('comment')} Comment`;
+const fbPop = document.createElement('div');
+fbPop.className = 'fb-pop'; fbPop.hidden = true; fbPop.setAttribute('role', 'dialog'); fbPop.setAttribute('aria-label', 'Comment on the draft');
+document.body.append(fbButton, fbPop);
+let fbTarget = null;
+const placeNear = (node, rect) => {
+  node.hidden = false;
+  const w = node.offsetWidth, h = node.offsetHeight;
+  node.style.left = `${Math.max(8, Math.min(rect.left, window.innerWidth - w - 8))}px`;
+  node.style.top = `${rect.bottom + 8 + h > window.innerHeight ? Math.max(8, rect.top - h - 8) : rect.bottom + 8}px`;
+};
+document.addEventListener('selectionchange', () => {
+  if (!fbPop.hidden) return;
+  const sel = window.getSelection();
+  const text = sel?.toString().trim();
+  const node = sel?.anchorNode?.parentElement;
+  const where = node?.closest('#side-body [data-where]');
+  if (!text || !where || !story?.report?.draft || story.report.posted) { fbButton.hidden = true; return; }
+  fbTarget = { where: (node.closest('.cell-row[data-where]') ?? where).dataset.where, quote: text };
+  placeNear(fbButton, sel.getRangeAt(0).getBoundingClientRect());
+});
+fbButton.onmousedown = (e) => e.preventDefault(); // keep the selection while clicking
+fbButton.onclick = () => { const rect = fbButton.getBoundingClientRect(); fbButton.hidden = true; openFeedback(fbTarget, rect); };
+const openFeedback = (target, rect) => {
+  fbPop.innerHTML = `
+    <div class="fb-where">${esc(target.where)}</div>
+    ${target.quote ? `<blockquote>${esc(target.quote.length > 220 ? `${target.quote.slice(0, 220)}…` : target.quote)}</blockquote>` : ''}
+    <textarea rows="3" aria-label="Your comment" placeholder="What should change here?"></textarea>
+    <div class="buttons"><button class="primary" data-fb="add" disabled>${icon('check')} Add comment</button><button data-fb="cancel">Cancel</button></div>`;
+  placeNear(fbPop, rect);
+  const area = fbPop.querySelector('textarea');
+  const add = fbPop.querySelector('[data-fb="add"]');
+  area.oninput = () => { add.disabled = !area.value.trim(); };
+  area.onkeydown = (e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && area.value.trim()) add.click(); if (e.key === 'Escape') closeFeedback(); };
+  add.onclick = () => { setFeedback([...getFeedback(), { ...target, comment: area.value.trim() }]); closeFeedback(); window.getSelection()?.removeAllRanges(); renderSide(); };
+  fbPop.querySelector('[data-fb="cancel"]').onclick = closeFeedback;
+  area.focus();
+};
+const closeFeedback = () => { fbPop.hidden = true; fbButton.hidden = true; };
+document.addEventListener('mousedown', (e) => { if (!fbPop.hidden && !fbPop.contains(e.target)) closeFeedback(); });
 
 const sideActivity = (el) => {
   const job = story.jobs.find(j => j.state === 'running') ?? story.jobs.at(-1);

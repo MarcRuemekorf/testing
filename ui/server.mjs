@@ -225,6 +225,11 @@ const NEVER = ['mcp__atlassian-capi-soft__executeDestructive', 'mcp__atlassian-c
 
 const HEADLESS = 'You run headless, started from the testing UI by the tester. Nobody can answer you during this run. When you need a decision from the tester, stop and end with the question, worded so it can be answered later.';
 
+// The tester's comments on a draft, as the Report tab sends them: bounded, plain strings only.
+const reportFeedback = (body) => (Array.isArray(body?.feedback) ? body.feedback : []).slice(0, 30)
+  .map(f => ({ where: String(f?.where ?? '').slice(0, 200), quote: String(f?.quote ?? '').slice(0, 1000), comment: String(f?.comment ?? '').trim().slice(0, 2000) }))
+  .filter(f => f.comment);
+
 const ACTIONS = {
   test: (key) => ({
     title: `Run tests for ${key}`,
@@ -232,12 +237,19 @@ const ACTIONS = {
     system: `${HEADLESS} Never post to Jira and never write to the sheet in this run.`,
     allowed: READ_TOOLS, disallowed: WRITE_TOOLS,
   }),
-  'report-draft': (key) => ({
-    title: `Draft the report for ${key}`,
-    prompt: `/report ${key}`,
-    system: `${HEADLESS} Draft only: do steps 0 to 4b, write test-cases/${key}/report.md, and stop before section 5. The write tools are disabled in this run; the tester reviews the draft in the UI. End with a short summary of the drafts, the routing, and every sheet cell marked "needs permission".`,
-    allowed: READ_TOOLS, disallowed: WRITE_TOOLS,
-  }),
+  'report-draft': (key, body) => {
+    const feedback = reportFeedback(body);
+    return {
+      title: feedback.length ? `Redraft the report for ${key} (${feedback.length} comment${feedback.length > 1 ? 's' : ''})` : `Draft the report for ${key}`,
+      prompt: `/report ${key}`,
+      system: `${HEADLESS} Draft only: do steps 0 to 4b, write test-cases/${key}/report.md, and stop before section 5. The write tools are disabled in this run; the tester reviews the draft in the UI. End with a short summary of the drafts, the routing, and every sheet cell marked "needs permission".${feedback.length ? `
+
+The tester reviewed the current draft in test-cases/${key}/report.md and left the feedback below, each point with the part of the draft it is about ("where") and the text they selected ("quote"). Redraft: apply every point, and keep the rest of the draft as it is unless a point requires changing it. The rules in test-cases/context.md still apply: when a point conflicts with one, keep the rule and say so. End report.md with a section "## Feedback applied" that lists each point and what you changed for it (or why you didn't).
+
+Feedback (JSON): ${JSON.stringify(feedback)}` : ''}`,
+      allowed: READ_TOOLS, disallowed: WRITE_TOOLS,
+    };
+  },
   'report-post': (key, body) => {
     const cells = (body?.permittedCells ?? []).filter(c => /^[A-Z]+\d+$/.test(c));
     return {

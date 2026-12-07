@@ -123,6 +123,11 @@ of the flow that AC doesn't cover.
 Write all drafts to `test-cases/<KEY>/report.md` and show them to the
 user.
 
+The templates below are defaults. Where `context.md` sets rules for the
+wording of comments, Bugs or sheet notes (for example what developers can
+and can't be expected to know, such as the pipeline's case ids), those
+rules win: leave out or rephrase what they exclude.
+
 **Story comment**: one comment for all in-scope findings, not one per
 finding:
 
