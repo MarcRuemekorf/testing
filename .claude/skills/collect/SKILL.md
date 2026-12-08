@@ -98,7 +98,10 @@ How the scope resolves:
   developer) doesn't count. List these in the warning with the assignee.
 - **The stories come from the selected rows**: the distinct values in their
   story-key column, plus any keys or JQL results given explicitly. For an
-  explicit key, also take its rows that pass the topic filter.
+  explicit key, also take its rows that pass the topic filter. When the
+  tester imports specific keys into the current session (the testing UI's
+  Import), take every row of those keys whatever its topic: the tester
+  named the ticket. The tester check above still applies to those rows.
 - **When topic matches no sheet rows** (no topic column or tab, or no
   matches), offer a Jira search instead, such as
   `labels = "<topic>" OR component = "<topic>" OR "Epic Link" = <key>`,
@@ -156,7 +159,11 @@ issue, use its parent story instead and say so.
 5. **Write `test-cases/<KEY>/source.md`** for each story, overwriting any
    previous one (format below). When `sheet.contextTabs` exist, read each
    context tab once and add the entry matching the story's topic (for
-   example its session charter) under "Context", verbatim. Copy everything verbatim: no summarizing,
+   example its session charter) under "Context", verbatim. A context tab
+   with `matchBy: "storyKey"` is matched on the story's key in its
+   `keyColumn` instead (for example a team's status list), with its header
+   in `headerRow`; add the matching row, or nothing when the key isn't
+   there. Context tabs are never written. Copy everything verbatim: no summarizing,
    rewording, or fixing of typos. The prepare stage interprets. This stage
    records.
 6. **Save the session** to `test-cases/config.json`.

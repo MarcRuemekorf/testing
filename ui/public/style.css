@@ -341,7 +341,7 @@ dl.case-detail dd { margin: 0; overflow-wrap: anywhere; }
 .session-log { max-height: 320px; overflow-y: auto; background: var(--rail); margin-top: 10px; }
 .topic-form { display: grid; gap: 6px; margin-top: 8px; }
 .topic-form label { font-size: 12.5px; font-weight: 600; color: var(--muted); }
-.topic-form input { padding: 9px 12px; border: 0; border-radius: 8px; background: var(--hover); color: var(--ink); font: inherit; }
+.topic-form input, .topic-form textarea { resize: vertical; padding: 9px 12px; border: 0; border-radius: 8px; background: var(--hover); color: var(--ink); font: inherit; }
 .topic-form .dialog-actions { margin-top: 10px; }
 .scope-list { list-style: none; margin: 12px 0; padding: 4px; border-radius: 12px; background: var(--rail); max-height: 300px; overflow-y: auto; }
 .scope-list label { display: flex; gap: 10px; align-items: flex-start; padding: 8px 10px; border-radius: 8px; font-size: 13.5px; cursor: pointer; }
@@ -417,3 +417,16 @@ button.primary.danger:hover { background: #d92d20; filter: brightness(1.08); }
 .item-foot .early { color: var(--warn); font-weight: 600; }
 .story-title + .alert { margin: 0 0 8px; }
 .pill.partial { box-shadow: inset 0 0 0 1px currentColor; background: transparent; }
+
+/* Report tab: open questions and the outcome of a post */
+.alert-bad { background: var(--bad-soft); }
+.alert-bad > .icon { color: var(--bad); }
+.outcome-text { margin-top: 8px; }
+.outcome-text summary { cursor: pointer; font-weight: 600; font-size: 12.5px; }
+.outcome-text .md { margin-top: 6px; }
+.questions { margin-bottom: 8px; }
+.question { background: var(--paper); border-radius: 10px; padding: 12px 14px; margin-bottom: 8px; }
+.question .md > :first-child { margin-top: 0; }
+.answer { display: block; width: 100%; margin-top: 8px; padding: 8px 10px; border: 0; border-radius: 8px; background: var(--hover); color: var(--ink); font: inherit; font-size: 13.5px; resize: vertical; }
+/* The finishing step: green, the one place it is used outside test outcomes */
+.next-card.finish { background: #157347; }

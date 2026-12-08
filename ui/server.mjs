@@ -251,9 +251,9 @@ const ACTIONS = {
     return {
       title: feedback.length ? `Redraft the report for ${key} (${feedback.length} comment${feedback.length > 1 ? 's' : ''})` : `Draft the report for ${key}`,
       prompt: `/report ${key}`,
-      system: `${HEADLESS} Draft only: do steps 0 to 4b, write test-cases/${key}/report.md, and stop before section 5. The write tools are disabled in this run; the tester reviews the draft in the UI. End with a short summary of the drafts, the routing, and every sheet cell marked "needs permission".${feedback.length ? `
+      system: `${HEADLESS} Draft only: do steps 0 to 4b, write test-cases/${key}/report.md, and stop before section 5. The write tools are disabled in this run; the tester reviews the draft in the UI. Put every question the tester must answer before posting in report.md, in a section "## Open questions", numbered, one question per item; leave the section out when there are none. End with a short summary of the drafts, the routing, and every sheet cell marked "needs permission".${feedback.length ? `
 
-The tester reviewed the current draft in test-cases/${key}/report.md and left the feedback below, each point with the part of the draft it is about ("where") and the text they selected ("quote"). Redraft: apply every point, and keep the rest of the draft as it is unless a point requires changing it. The rules in test-cases/context.md still apply: when a point conflicts with one, keep the rule and say so. End report.md with a section "## Feedback applied" that lists each point and what you changed for it (or why you didn't).
+The tester reviewed the current draft in test-cases/${key}/report.md and left the feedback below, each point with the part of the draft it is about ("where") and the text they selected ("quote"). Redraft: apply every point, and keep the rest of the draft as it is unless a point requires changing it. Points whose "where" is "Open question" are the tester's answers to the question in "quote": use them in the draft, and leave answered questions out of "## Open questions". The rules in test-cases/context.md still apply: when a point conflicts with one, keep the rule and say so. End report.md with a section "## Feedback applied" that lists each point and what you changed for it (or why you didn't).
 
 Feedback (JSON): ${JSON.stringify(feedback)}` : ''}`,
       allowed: READ_TOOLS, disallowed: WRITE_TOOLS,
@@ -288,17 +288,31 @@ ACTIONS.sync = (topic) => ({
   allowed: READ_TOOLS, disallowed: WRITE_TOOLS,
 });
 // A new session, in two runs: the scope first (nothing written but .scope.json), then the collect itself.
-const SCOPE_JSON = `{ "topic", "checkedAt": "<ISO>", "stories": [{ "key", "summary", "status", "rows": [<row numbers>] }], "missingName": [{ "key", "tab", "row" }], "othersRows": [{ "key", "tab", "row", "tester" }], "skipped": [{ "key", "tab", "row", "reason" }], "notes": "<anything odd, or empty>" }`;
+const SCOPE_JSON = `{ "mode": "session" or "import", "topic", "checkedAt": "<ISO>", "stories": [{ "key", "summary", "status", "rows": [<row numbers>] }], "notFound": [{ "key", "reason" }], "missingName": [{ "key", "tab", "row" }], "othersRows": [{ "key", "tab", "row", "tester" }], "skipped": [{ "key", "tab", "row", "reason" }], "notes": "<anything odd, or empty>" }`;
 ACTIONS['session-scope'] = (topic) => ({
   title: `Check the scope of ${topic}`,
   prompt: `/collect topic:"${topic}"`,
-  system: `${HEADLESS} The tester wants to start a new session on topic "${topic}" from the testing UI. Do steps 1 to 3 of collect only: resolve the scope, then write it to test-cases/.scope.json as ${SCOPE_JSON} and stop. Don't write source.md and don't change config.json: the tester confirms the scope in the UI first. If the topic matches no sheet rows, say so in "notes" with the Jira search you would offer, and leave "stories" empty.`,
+  system: `${HEADLESS} The tester wants to start a new session on topic "${topic}" from the testing UI. Do steps 1 to 3 of collect only: resolve the scope, then write it to test-cases/.scope.json as ${SCOPE_JSON} with "mode": "session", and stop. Don't write source.md and don't change config.json: the tester confirms the scope in the UI first. If the topic matches no sheet rows, say so in "notes" with the Jira search you would offer, and leave "stories" empty.`,
   allowed: READ_TOOLS, disallowed: WRITE_TOOLS,
 });
 ACTIONS['session-start'] = (topic, keys) => ({
   title: `Start session ${topic}`,
   prompt: `/collect topic:"${topic}"`,
   system: `${HEADLESS} The tester confirmed this scope in the testing UI at ${new Date().toISOString()}: ${keys.join(', ')}. Start a new session on topic "${topic}" (it replaces the session block in config.json; story folders stay) and collect exactly these stories. If the scope differs now from that list, stop without collecting and explain. Read only on Jira and the sheet.`,
+  allowed: READ_TOOLS, disallowed: WRITE_TOOLS,
+});
+
+// Importing tickets by key into the current session: look them up first, then collect what the tester confirms.
+ACTIONS['import-scope'] = (topic, keys) => ({
+  title: `Look up ${keys.length === 1 ? keys[0] : `${keys.length} tickets`}`,
+  prompt: `/collect ${keys.join(' ')}`,
+  system: `${HEADLESS} The tester imports these tickets into the current session (topic "${topic}") from the testing UI: ${keys.join(', ')}. Take every sheet row of these keys whatever its topic (the tester chose this for imports); rows assigned to another tester are still left out. Do steps 1 to 3 of collect only: resolve the scope for exactly these keys, then write it to test-cases/.scope.json as ${SCOPE_JSON} with "mode": "import" and "topic": "${topic}", and stop. Keys that aren't on this Jira site, or that don't exist, go in "notFound" with the reason; a sub-task goes in "stories" as its parent story, with the reason in "notes". Don't write source.md and don't change config.json: the tester confirms first.`,
+  allowed: READ_TOOLS, disallowed: WRITE_TOOLS,
+});
+ACTIONS['import-start'] = (topic, keys) => ({
+  title: `Import ${keys.length === 1 ? keys[0] : `${keys.length} tickets`}`,
+  prompt: `/collect ${keys.join(' ')}`,
+  system: `${HEADLESS} The tester confirmed this import in the testing UI at ${new Date().toISOString()}: ${keys.join(', ')}. Add them to the current session (topic "${topic}"): don't start a new session and don't ask to confirm the scope. Take every sheet row of these keys whatever its topic; rows assigned to another tester are still left out. Collect exactly these stories. If the scope differs now from that list, stop without collecting and explain. Read only on Jira and the sheet.`,
   allowed: READ_TOOLS, disallowed: WRITE_TOOLS,
 });
 
@@ -313,7 +327,7 @@ const sessionBusy = () => [...jobs.values()].some(j => j.state === 'running' && 
 const startSessionJob = (action, topic, keys = []) => {
   if (sessionBusy()) throw new Error('A sync or session run is already going');
   const config = readJson(join(CASES, 'config.json'));
-  const held = action === 'session-scope' ? [] : [...new Set([...(config?.session?.stories ?? []), ...keys])];
+  const held = action.endsWith('-scope') ? [] : [...new Set([...(config?.session?.stories ?? []), ...keys])];
   const taken = held.filter(busy);
   if (taken.length) throw new Error(`Wait for the runs on ${taken.join(', ')} to finish`);
   return launch(SESSION_JOB, held, action, ACTIONS[action](topic, keys));
@@ -421,6 +435,10 @@ const server = createServer(async (req, res) => {
       if (m[2].startsWith('report-')) {
         const open = readStory(m[1]).manualOpen;
         if (open) return send(res, 400, { error: `${m[1]} has ${open} manual case${open > 1 ? 's' : ''} without a result. Every case needs a result before the sheet and Jira are updated.` });
+        // The draft's own open questions block posting: the post run would refuse anyway.
+        const text = m[2] === 'report-post' ? readText(join(CASES, m[1], 'report.md')) ?? '' : '';
+        const draft = text.slice(Math.max(0, text.lastIndexOf('\n## Posted')));
+        if (/^## (Open )?questions\b[^\n]*\n+\s*\S/im.test(draft.replace(/^## Posted[\s\S]*?(?=^## )/m, ''))) return send(res, 400, { error: `The draft for ${m[1]} still has open questions. Answer them and redraft first.` });
       }
       return send(res, 202, startJob([m[1]], m[2], await readBody(req)));
     }
@@ -443,8 +461,24 @@ const server = createServer(async (req, res) => {
       if (!topic || /["\n]/.test(topic)) return send(res, 400, { error: 'Give a topic' });
       return send(res, 202, startSessionJob('session-scope', topic));
     }
+    if (p === '/api/import/scope' && req.method === 'POST') {
+      const topic = readJson(join(CASES, 'config.json'))?.session?.topic;
+      if (!topic) return send(res, 400, { error: 'Start a session first: imports join the current session' });
+      // Keys from anything pasted: keys, Jira links, comma or line separated.
+      const keys = [...new Set(String((await readBody(req)).text ?? '').toUpperCase().match(/\b[A-Z][A-Z0-9]+-\d+\b/g) ?? [])];
+      if (!keys.length) return send(res, 400, { error: 'No ticket keys found. Paste keys like MAK-123, or Jira links' });
+      if (keys.length > 20) return send(res, 400, { error: `${keys.length} tickets: import at most 20 at a time` });
+      return send(res, 202, startSessionJob('import-scope', topic, keys));
+    }
+    if (p === '/api/import/start' && req.method === 'POST') {
+      const scope = readJson(join(CASES, '.scope.json'));
+      const keys = [...new Set((await readBody(req)).keys ?? [])].filter(k => KEY.test(k) && scope?.stories?.some(s => s.key === k));
+      if (scope?.mode !== 'import' || !keys.length) return send(res, 400, { error: 'Look the tickets up first' });
+      return send(res, 202, startSessionJob('import-start', scope.topic, keys));
+    }
     if (p === '/api/session/start' && req.method === 'POST') {
       const scope = readJson(join(CASES, '.scope.json'));
+      if (scope?.mode === 'import') return send(res, 400, { error: 'Check the scope of the new session first' });
       const keys = [...new Set((await readBody(req)).keys ?? [])].filter(k => KEY.test(k) && scope?.stories?.some(s => s.key === k));
       if (!scope || !keys.length) return send(res, 400, { error: 'Check the scope first' });
       return send(res, 202, startSessionJob('session-start', scope.topic, keys));

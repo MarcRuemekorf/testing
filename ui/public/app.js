@@ -32,6 +32,7 @@ const ICONS = {
   shield: '<path d="M12 3 4 6v6c0 5 3.5 8 8 9 4.5-1 8-4 8-9V6z"/><path d="m9 12 2 2 4-4"/>',
   ticket: '<path d="M3 8a2 2 0 0 0 2-2h14a2 2 0 0 0 2 2v8a2 2 0 0 0-2 2H5a2 2 0 0 0-2-2z"/><path d="M14 6v12" stroke-dasharray="2 2"/>',
   table: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 10h18"/><path d="M3 15h18"/><path d="M9 4v16"/>',
+  import: '<path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 21h14"/>',
   refresh: '<path d="M21 12a9 9 0 0 1-15.5 6.2L3 16"/><path d="M3 21v-5h5"/><path d="M3 12a9 9 0 0 1 15.5-6.2L21 8"/><path d="M21 3v5h-5"/>',
 };
 const icon = (name, cls = '') => `<svg class="icon ${cls}" viewBox="0 0 24 24" aria-hidden="true">${ICONS[name]}</svg>`;
@@ -152,6 +153,8 @@ const JOB_TEXT = {
   sync: ['Syncing the session', 'Collects the topic again and checks the sheet against Jira. Reads only: nothing is written to Jira or the sheet.'],
   'session-scope': ['Checking the scope', 'Reads the sheet and Jira to see which stories the topic covers. Nothing is collected yet.'],
   'session-start': ['Starting the session', 'Collects the stories you confirmed.'],
+  'import-scope': ['Looking up the tickets', 'Reads Jira and the sheet to find the tickets and their rows. Nothing is collected yet.'],
+  'import-start': ['Importing the tickets', 'Collects the tickets you confirmed into the session.'],
 };
 const openSession = (mode) => {
   const job = sessionJob();
@@ -182,7 +185,7 @@ const renderSession = () => {
       if (e.type !== 'end') return;
       sessionStream.close();
       if (job?.state === 'running') await refresh();
-      if (job.action === 'session-scope' && e.state === 'done' && overview.scope) { sessionView = { mode: 'scope' }; renderSession(); return; }
+      if (job.action.endsWith('-scope') && e.state === 'done' && overview.scope) { sessionView = { mode: 'scope' }; renderSession(); return; }
       $('session-actions').innerHTML = `<button type="button" class="primary" id="session-done">${icon('check')} Close</button>`;
       $('session-done').onclick = () => sessionDlg.close();
     };
@@ -192,32 +195,63 @@ const renderSession = () => {
   }
   if (v.mode === 'scope' && overview.scope) {
     const sc = overview.scope;
-    $('session-title').textContent = `New session: ${sc.topic}`;
+    const importing = sc.mode === 'import';
+    $('session-title').textContent = importing ? `Import into ${sc.topic}` : `New session: ${sc.topic}`;
     const stories = sc.stories ?? [];
+    const known = new Set(overview.stories.map(x => x.key));
     body.innerHTML = `
-      <p class="small muted">Scope checked ${esc(fmt(sc.checkedAt))}. ${overview.session ? `Starting replaces the current session (${esc(overview.session.topic)}); its story folders stay.` : ''}</p>
+      <p class="small muted">Looked up ${esc(fmt(sc.checkedAt))}. ${importing ? 'The tickets join the current session. A ticket already in the inbox is collected again, with its latest criteria.'
+        : overview.session ? `Starting replaces the current session (${esc(overview.session.topic)}); its story folders stay.` : ''}</p>
+      ${sc.notFound?.length ? `<div class="alert alert-warn">${icon('alert')}<div><b>Not found:</b> ${sc.notFound.map(n => `${esc(n.key)} (${esc(n.reason)})`).join(', ')}</div></div>` : ''}
       ${stories.length ? `<ul class="scope-list">${stories.map(st => `
         <li><label><input type="checkbox" class="scope-pick" value="${esc(st.key)}" checked>
-          <span><b class="key">${esc(st.key)}</b> ${esc(st.summary ?? '')}<span class="small muted"> · ${esc(st.status ?? '')}${st.rows?.length ? ` · row ${esc(st.rows.join(', '))}` : ''}</span></span></label></li>`).join('')}</ul>`
+          <span><b class="key">${esc(st.key)}</b> ${esc(st.summary ?? '')}<span class="small muted"> · ${esc(st.status ?? '')}${st.rows?.length ? ` · row ${esc(st.rows.join(', '))}` : ' · no sheet row'}${known.has(st.key) ? ' · already in the inbox' : ''}</span></span></label></li>`).join('')}</ul>`
         : '<p>No stories found for this topic.</p>'}
       ${sc.missingName?.length ? `<div class="alert alert-warn">${icon('alert')}<div><b>Your name is missing</b> on ${sc.missingName.map(r => `row ${esc(r.row)} (${esc(r.key)})`).join(', ')}. Add it in the sheet before reporting.</div></div>` : ''}
       ${sc.othersRows?.length ? `<div class="alert alert-info">${icon('info')}<div><b>Left out, assigned to someone else:</b> ${sc.othersRows.map(r => `${esc(r.key)} (row ${esc(r.row)}, ${esc(r.tester)})`).join(', ')}. To take one over, agree it with them and change the name in the sheet.</div></div>` : ''}
       ${sc.skipped?.length ? `<p class="small muted">Skipped: ${sc.skipped.map(r => `${esc(r.key)} (${esc(r.reason)})`).join(', ')}</p>` : ''}
       ${sc.notes ? `<p class="small">${esc(sc.notes)}</p>` : ''}
       <div class="dialog-actions">
-        <button type="button" id="scope-back">Change topic</button>
-        ${stories.length ? `<button type="button" class="primary" id="scope-start">${icon('play')} Start session with <span id="scope-n">${stories.length}</span> stories</button>` : ''}
+        <button type="button" id="scope-back">${importing ? 'Change tickets' : 'Change topic'}</button>
+        ${stories.length ? `<button type="button" class="primary" id="scope-start">${icon(importing ? 'import' : 'play')} ${importing ? 'Import' : 'Start session with'} <span id="scope-n">${stories.length}</span> ${importing ? 'tickets' : 'stories'}</button>` : ''}
       </div>`;
     const picks = () => [...body.querySelectorAll('.scope-pick:checked')].map(i => i.value);
     body.querySelectorAll('.scope-pick').forEach(c => c.onchange = () => { $('scope-n').textContent = picks().length; $('scope-start').disabled = !picks().length; });
-    $('scope-back').onclick = () => { sessionView = { mode: 'form', topic: sc.topic }; renderSession(); };
+    $('scope-back').onclick = () => { sessionView = importing ? { mode: 'import', text: stories.map(x => x.key).join(', ') } : { mode: 'form', topic: sc.topic }; renderSession(); };
     const start = $('scope-start');
     if (start) start.onclick = async () => {
       try {
-        const job = await api('/api/session/start', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ keys: picks() }) });
+        const job = await api(importing ? '/api/import/start' : '/api/session/start', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ keys: picks() }) });
         await loadOverview(); sessionView = { mode: 'job', id: job.id }; renderSession();
       } catch (e) { alert(e.message); }
     };
+    return;
+  }
+  if (v.mode === 'import') {
+    $('session-title').textContent = `Import tickets into ${overview.session?.topic ?? 'the session'}`;
+    body.innerHTML = `
+      <form id="import-form" class="topic-form">
+        <label for="import-keys">Ticket keys or Jira links</label>
+        <textarea id="import-keys" rows="4" placeholder="MAK-123, MAK-456&#10;https://…/browse/MAK-789">${esc(v.text ?? '')}</textarea>
+        <p class="small muted" id="import-found">Up to 20 at a time.</p>
+        <p class="small muted">Each ticket's sheet rows come along whatever their topic; rows assigned to another tester are left out. You see what was found before anything is collected.</p>
+        <div class="dialog-actions"><button type="submit" class="primary" id="import-go" disabled>${icon('review')} Look them up</button></div>
+      </form>`;
+    const area = $('import-keys');
+    const update = () => {
+      const keys = [...new Set(area.value.toUpperCase().match(/\b[A-Z][A-Z0-9]+-\d+\b/g) ?? [])];
+      $('import-found').textContent = keys.length ? `${plural(keys.length, 'ticket')}: ${keys.join(', ')}${keys.length > 20 ? ' (at most 20)' : ''}` : 'Up to 20 at a time.';
+      $('import-go').disabled = !keys.length || keys.length > 20;
+    };
+    area.oninput = update; update();
+    $('import-form').onsubmit = async (ev) => {
+      ev.preventDefault();
+      try {
+        const job = await api('/api/import/scope', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text: area.value }) });
+        await loadOverview(); sessionView = { mode: 'job', id: job.id }; renderSession();
+      } catch (e) { alert(e.message); }
+    };
+    area.focus();
     return;
   }
   $('session-title').textContent = 'New session';
@@ -323,6 +357,7 @@ const renderInbox = () => {
           <button data-scope="all" class="${filter.scope === 'all' ? 'on' : ''}">All (${overview.stories.length})</button>
           <button data-scope="session" class="${filter.scope === 'session' ? 'on' : ''}">Session (${session.size})</button>
         </div>
+        <button id="import" class="icon-btn sync" title="Import tickets by key into the session" aria-label="Import tickets" ${overview.session && !sessionJob() ? '' : 'disabled'}>${icon('import')}</button>
         <button id="sync" class="icon-btn sync${sessionJob() ? ' spinning' : ''}" title="${sessionJob() ? `${esc(sessionJob().title)}…` : `Sync: collect ${esc(overview.session?.topic ?? 'the session')} again and check Jira`}" aria-label="Sync the session" ${overview.session || sessionJob() ? '' : 'disabled'}>${icon('refresh')}</button>
       </div>
       <input type="search" id="search" placeholder="Search key or description" value="${esc(filter.q)}">
@@ -332,6 +367,7 @@ const renderInbox = () => {
   inboxEl.querySelector('.pane-scroll').scrollTop = scrollTop;
   inboxEl.querySelectorAll('[data-scope]').forEach(b => b.onclick = () => { filter.scope = b.dataset.scope; renderInbox(); });
   $('sync').onclick = () => sessionJob() ? openSession() : startSync();
+  $('import').onclick = () => openSession('import');
   inboxEl.querySelectorAll('.pick').forEach(c => c.onchange = () => {
     c.checked ? selected.add(c.value) : selected.delete(c.value);
     renderInbox();
@@ -562,7 +598,7 @@ const nextCard = () => {
   if (story.stage === 'reported' && r?.row?.sheetState) {
     const lane = MOVE_TO[r.row.sheetState];
     if (!lane || !jiraUrl(story.key)) return '';
-    return `<div class="next-card"><div class="label">Next step</div><div class="what">Move the ticket to <b>${esc(lane)}</b> in Jira</div>
+    return `<div class="next-card finish"><div class="label">Last step</div><div class="what">Move the ticket to <b>${esc(lane)}</b> in Jira</div>
       <div class="small muted" style="margin:-4px 0 10px">By hand: the pipeline never moves tickets.</div>
       <div class="buttons"><a class="button" href="${esc(jiraUrl(story.key))}" target="_blank" rel="noopener">${icon('external')} Open in Jira</a></div></div>`;
   }
@@ -618,13 +654,31 @@ const sideResults = (el) => {
 
 // report.md, split into what it would post: "## Jira: …" sections, the "## Sheet" table, and the
 // rest (intro, reminders), which is never posted.
+// A report.md can hold several rounds, each ending in "## Posted": only the current one is shown,
+// the open draft after the last Posted, or else the round that Posted closed.
+const currentRound = (parts) => {
+  const ends = parts.map((p, i) => /^Posted\b/.test(p) ? i : -1).filter(i => i >= 0);
+  if (!ends.length) return parts;
+  const last = ends.at(-1), after = parts.slice(last + 1);
+  if (after.some(p => /^(Jira|Sheet)\b/.test(p))) return after;
+  return parts.slice((ends.at(-2) ?? -1) + 1, last + 1);
+};
+// "1. question" items, each with the lines that follow it.
+const listItems = (body) => body.split('\n').reduce((items, l) => {
+  if (/^\d+\.\s/.test(l) || (/^[-*]\s/.test(l) && !items.length)) items.push(l.replace(/^(\d+\.|[-*])\s+/, ''));
+  else if (items.length) items[items.length - 1] += `\n${l.replace(/^ {2,3}/, '')}`;
+  return items;
+}, []).map(q => q.trim()).filter(Boolean);
+
 const parseReport = (md) => {
-  const parts = md.split(/^## /m);
-  const intro = parts.shift().replace(/^# .*\n/, '').trim();
-  const jira = [], notes = intro ? [intro] : []; let sheet = null, posted = null, applied = null;
+  const all = md.split(/^## /m);
+  const intro = all.shift().replace(/^# .*\n/, '').trim();
+  const parts = currentRound(all);
+  const jira = [], notes = intro && parts === all ? [intro] : []; let sheet = null, posted = null, applied = null, questions = [];
   for (const part of parts) {
     const nl = part.indexOf('\n');
     const head = (nl < 0 ? part : part.slice(0, nl)).trim(), body = nl < 0 ? '' : part.slice(nl + 1).trim();
+    if (/^(Open )?questions\b/i.test(head)) { questions = listItems(body); if (!questions.length && body) questions = [body]; continue; }
     if (/^Jira\b/.test(head)) {
       const kind = /\bbug\b/i.test(head) ? 'bug' : /comment/i.test(head) ? 'comment' : 'other';
       const meta = head.replace(/^Jira:?\s*/, '').replace(/^(new )?bug,?\s*/i, '').replace(/^comment\s*/i, '');
@@ -639,7 +693,7 @@ const parseReport = (md) => {
   }
   // Bugs are posted before the comment that refers to them (report, section 5).
   jira.sort((a, b) => (a.kind === 'bug' ? 0 : 1) - (b.kind === 'bug' ? 0 : 1));
-  return { jira, sheet, posted, notes, applied };
+  return { jira, sheet, posted, notes, applied, questions };
 };
 const COLUMN = { 'Tester': 'I', 'Test result': 'J', 'Test date': 'K', 'Comment / bug key': 'L' };
 const parseSheet = (body) => {
@@ -676,10 +730,25 @@ const sideReport = (el) => {
   const jiraWhat = [bugs && plural(bugs, 'Bug'), comments && plural(comments, 'comment')].filter(Boolean).join(' and ');
   const summary = [jiraWhat && `${jiraWhat} to Jira`, cells.length && `${plural(cells.length, 'cell')} in the sheet`].filter(Boolean).join(', and writes ');
   const KIND = { bug: ['bug', 'New Bug'], comment: ['comment', 'Comment'], other: ['ticket', 'Jira'] };
+  const answers = getAnswers();
+  const answered = r.questions.filter(q => answers[q]?.trim()).length;
+  const open = r.questions.length;
   el.innerHTML = `
+    ${postOutcome(posted)}
+
     ${posted
       ? `<div class="alert alert-ok">${icon('check')}<div><b>Posted.</b> Jira and the sheet are updated.${r.posted ? `<div class="md posted-md">${markdown(r.posted)}</div>` : ''}</div></div>`
+      : open ? `<div class="alert alert-warn">${icon('alert')}<div><b>${plural(open, 'open question')} before this can be posted.</b> Answer ${open > 1 ? 'them' : 'it'} below, then redraft: the draft can't be posted while questions are open.</div></div>`
       : `<div class="alert alert-info">${icon('review')}<div><b>Nothing is posted yet.</b> Approving ${summary ? `posts ${esc(summary)}` : 'posts nothing'}: exactly what is below.</div></div>`}
+
+    ${open && !posted ? `<section class="questions">
+      <h3 class="post-group">Answer before posting</h3>
+      ${r.questions.map((q, i) => `
+        <div class="question">
+          <div class="md">${markdown(`**${i + 1}.** ${q}`)}</div>
+          <textarea class="answer" rows="2" data-q="${i}" aria-label="Your answer to question ${i + 1}" placeholder="Your answer">${esc(answers[q] ?? '')}</textarea>
+        </div>`).join('')}
+    </section>` : ''}
 
     ${r.applied && !posted ? `<details class="applied" open><summary>${icon('check')} Your feedback, applied</summary><div class="md">${markdown(r.applied)}</div></details>` : ''}
 
@@ -712,7 +781,8 @@ const sideReport = (el) => {
     ${!posted && !story.manualOpen ? `<div class="approve-bar">
       ${cells.some(c => c.needs) ? '<p class="small muted">A cell that already holds a value keeps it unless you allow overwriting it above.</p>' : ''}
       ${feedbackList()}
-      <div class="buttons"><button class="primary" id="approve" ${busy ? 'disabled' : ''}>${icon('send')} Approve & post</button><button id="redraft" ${busy ? 'disabled' : ''}>${icon('draft')} ${fb.length ? `Redraft with ${plural(fb.length, 'comment')}` : 'Redraft'}</button></div>
+      ${open ? `<p class="small muted">Approve & post is available once no questions are open.</p>` : ''}
+      <div class="buttons"><button class="primary" id="approve" ${busy || open ? 'disabled' : ''}>${icon('send')} Approve & post</button><button id="redraft" ${busy ? 'disabled' : ''}>${icon('draft')} <span id="redraft-label">${redraftLabel(answered, fb.length)}</span></button></div>
     </div>` : ''}`;
   const approve = $('approve');
   if (approve) approve.onclick = () => {
@@ -732,14 +802,23 @@ const sideReport = (el) => {
       ok: 'Post now', okIcon: 'send',
     }).then(yes => yes && runAction('report-post', { permittedCells }));
   };
+  el.querySelectorAll('.answer').forEach(a => a.oninput = () => {
+    const all = getAnswers(); all[r.questions[Number(a.dataset.q)]] = a.value; setAnswers(all);
+    $('redraft-label').textContent = redraftLabel(r.questions.filter(q => all[q]?.trim()).length, getFeedback().length);
+  });
   const redraft = $('redraft');
   if (redraft) redraft.onclick = async () => {
-    const feedback = getFeedback();
+    const all = getAnswers();
+    const feedback = [
+      ...r.questions.filter(q => all[q]?.trim()).map(q => ({ where: 'Open question', quote: q, comment: all[q].trim() })),
+      ...getFeedback(),
+    ];
     await runAction('report-draft', { feedback });
-    // Kept until the run starts: a refused start leaves the comments in place.
-    if (isRunning(story.key)) setFeedback([]);
+    // Kept until the run starts: a refused start leaves comments and answers in place.
+    if (isRunning(story.key)) { setFeedback([]); setAnswers({}); }
   };
   bindFeedbackList(el);
+  el.querySelectorAll('[data-tab]').forEach(b => b.onclick = () => { sideTab = b.dataset.tab; renderSide(); });
   if (!posted) markFeedback(el, getFeedback());
 };
 
@@ -780,6 +859,26 @@ const markText = (root, quote, comment) => {
 };
 
 // --- Feedback on a draft: select text, comment, then redraft with the comments --------------
+
+const redraftLabel = (answers, comments) => {
+  const parts = [answers && plural(answers, 'answer'), comments && plural(comments, 'comment')].filter(Boolean);
+  return parts.length ? `Redraft with ${parts.join(' and ')}` : 'Redraft';
+};
+const ansKey = () => `report-answers:${story.key}`;
+const getAnswers = () => { try { return JSON.parse(localStorage.getItem(ansKey())) ?? {}; } catch { return {}; } };
+const setAnswers = (all) => { try { Object.values(all).some(v => v?.trim()) ? localStorage.setItem(ansKey(), JSON.stringify(all)) : localStorage.removeItem(ansKey()); } catch { /* storage unavailable */ } };
+
+// What the last Approve & post did: running, posted, or stopped without posting (and why).
+const postOutcome = (posted) => {
+  const job = story.jobs.filter(j => j.action === 'report-post').at(-1);
+  if (!job) return '';
+  if (job.state === 'running') return `<div class="alert alert-info outcome">${icon('send')}<div><b>Posting…</b> This takes a minute or two. <button class="linkish" data-tab="activity">Watch it in Activity</button></div></div>`;
+  // Only the attempt that belongs to the draft on screen: a later redraft starts over.
+  if (story.report?.at && job.endedAt && story.report.at > job.endedAt && !posted) return '';
+  const said = job.result ? `<details class="outcome-text"${posted ? '' : ' open'}><summary>What the run said</summary><div class="md">${markdown(job.result)}</div></details>` : '';
+  if (posted) return `<div class="alert alert-ok outcome">${icon('check')}<div><b>Posted ${esc(fmt(job.endedAt))}.</b>${said}</div></div>`;
+  return `<div class="alert alert-bad outcome">${icon('cross')}<div><b>Nothing was posted.</b> The run ${job.state === 'failed' ? 'failed or was stopped' : 'stopped without posting'} (${esc(fmt(job.endedAt))}). Nothing went to Jira or the sheet.${said}</div></div>`;
+};
 
 // Kept per story in this browser until the redraft starts.
 const fbKey = () => `report-feedback:${story.key}`;
@@ -885,7 +984,8 @@ const logLine = (e) => {
 const runAction = async (action, body = {}) => {
   try {
     await api(`/api/stories/${story.key}/${action}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
-    sideTab = 'activity';
+    // Posting reports its outcome in the Report tab; other runs are followed in Activity.
+    sideTab = action === 'report-post' ? 'report' : 'activity';
     await refresh();
   } catch (e) { alert(e.message); }
 };
