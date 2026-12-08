@@ -170,6 +170,8 @@ input[type="search"]:focus { outline: 2px solid var(--accent); outline-offset: 0
 .hint { font-size: 13px; color: var(--muted); }
 .section { margin-top: 40px; }
 .pane-detail > .section:first-of-type { margin-top: 0; }
+/* Alerts between the sections of the story page keep the same rhythm: 24px from what's above. */
+.pane-detail > .alert { margin: 24px 0 0; }
 .back { align-items: center; gap: 6px; text-decoration: none; }
 .kv { display: grid; grid-template-columns: 130px 1fr; gap: 8px 16px; font-size: 13.5px; margin: 0; }
 .kv dt { color: var(--muted); }
@@ -415,7 +417,6 @@ dl.case-detail dd { margin: 0; overflow-wrap: anywhere; }
 button.primary.danger { background: #d92d20; }
 button.primary.danger:hover { background: #d92d20; filter: brightness(1.08); }
 .item-foot .early { color: var(--warn); font-weight: 600; }
-.story-title + .alert { margin: 0 0 8px; }
 .pill.partial { box-shadow: inset 0 0 0 1px currentColor; background: transparent; }
 
 /* Report tab: open questions and the outcome of a post */
@@ -430,3 +431,19 @@ button.primary.danger:hover { background: #d92d20; filter: brightness(1.08); }
 .answer { display: block; width: 100%; margin-top: 8px; padding: 8px 10px; border: 0; border-radius: 8px; background: var(--hover); color: var(--ink); font: inherit; font-size: 13.5px; resize: vertical; }
 /* The finishing step: green, the one place it is used outside test outcomes */
 .next-card.finish { background: #157347; }
+
+/* Story page: the ticket's Jira status, with a check of that ticket alone */
+.jira-line { display: flex; align-items: center; gap: 8px; margin-top: 10px; font-size: 13px; color: var(--ink); }
+.jira-line > .icon { color: var(--muted); }
+.jira-line .icon-btn { padding: 4px; }
+.jira-line .icon-btn .icon { width: 15px; height: 15px; }
+.group-action .icon { width: 13px; height: 13px; }
+.pane-detail .question { background: var(--rail); }
+.pane-detail .question .answer { background: var(--paper); }
+
+/* QA access needs attention: a dot on the Settings button */
+#settings-open { position: relative; }
+.alert-dot { position: absolute; top: 4px; left: 21px; width: 9px; height: 9px; border-radius: 50%; background: #d92d20; box-shadow: 0 0 0 2px var(--rail); }
+.alert-dot.busy { background: #f0a020; }
+@media (prefers-reduced-motion: no-preference) { .alert-dot.busy { animation: pulse 1.4s ease-in-out infinite; } }
+@keyframes pulse { 50% { opacity: .35; } }

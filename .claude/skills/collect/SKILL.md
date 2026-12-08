@@ -118,8 +118,13 @@ How the scope resolves:
   else. Collect after the user agrees. With more
   than ten stories, ask first whether the scope is meant to be that wide.
 
-Sub-tasks: when a key or row points at a sub-task or another non-story
-issue, use its parent story instead and say so.
+Sub-tasks: a sub-task that has its own sheet row (the row's key is the
+sub-task's key) is the ticket the sheet tracks: collect it as itself, with
+its own description, acceptance criteria and row, and name the parent
+story in `source.md` as context only (on the Epic line, as "Parent:
+<key> <summary> (<status>)"). Other sub-task rows of that parent are not
+part of it. When a key points at a sub-task or another non-story issue
+without its own row, use its parent story instead and say so.
 
 ## Steps
 

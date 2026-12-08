@@ -2,7 +2,7 @@
 // context, configuration and test actions (middle), and its results with the suggested next
 // step (right). Actions run the pipeline's skills through the local server.
 const $ = (id) => document.getElementById(id);
-const inboxEl = $('inbox'), detailEl = $('detail'), sideEl = $('side'), noticeEl = $('notice');
+const inboxEl = $('inbox'), detailEl = $('detail'), sideEl = $('side');
 
 let overview = null;
 let story = null;
@@ -67,21 +67,21 @@ const jiraUrl = (key) => overview?.jiraSite ? `${overview.jiraSite}/browse/${key
 // --- Notification bar, running jobs and settings ---------------------------------------
 
 const QA_JOB = 'QA-ACCESS';
+// QA access needs attention: a dot on the Settings button, where the Renew button lives.
+const qaState = () => {
+  const renewing = overview.jobs.some(j => j.key === QA_JOB && j.state === 'running');
+  const last = overview.jobs.filter(j => j.key === QA_JOB).at(-1);
+  return renewing ? 'renewing' : overview.qaAccess.valid ? 'ok' : last?.state === 'failed' ? 'failed' : 'expired';
+};
 const renderNotice = () => {
-  const qa = overview.qaAccess;
-  const renewing = overview.jobs.find(j => j.key === QA_JOB && j.state === 'running');
-  const failed = overview.jobs.filter(j => j.key === QA_JOB).at(-1);
-  if (qa.valid && !renewing) { noticeEl.hidden = true; return; }
-  noticeEl.hidden = false;
-  noticeEl.classList.toggle('busy', Boolean(renewing));
-  noticeEl.innerHTML = renewing
-    ? `${icon('info')}<span>Renewing QA access: sign in to Cloudflare (and the admin) in the Chromium window that opened.</span>`
-    : `${icon('alert')}<span>${qa.saved ? `QA access expired ${esc(fmt(qa.expires))}.` : 'No QA access saved.'} Tests can't run until it is renewed.${failed?.state === 'failed' ? ' The last renewal didn\'t finish.' : ''}</span>
-       <button id="renew" class="link">Renew QA access</button>`;
-  const renew = $('renew');
-  if (renew) renew.onclick = async () => {
-    try { await api('/api/qa-access', { method: 'POST' }); await refresh(); } catch (e) { alert(e.message); }
-  };
+  const state = qaState();
+  const btn = $('settings-open');
+  btn.querySelector('.alert-dot')?.remove();
+  const label = { renewing: 'Settings: renewing QA access', expired: 'Settings: QA access expired, tests can\'t run', failed: 'Settings: QA access expired, the last renewal didn\'t finish' }[state];
+  if (label) btn.insertAdjacentHTML('beforeend', `<span class="alert-dot ${state === 'renewing' ? 'busy' : ''}" aria-hidden="true"></span>`);
+  btn.title = label ?? 'Settings';
+  btn.setAttribute('aria-label', label ?? 'Settings');
+  if (settings.open) renderSettings();
 };
 
 const renderFooter = () => {
@@ -112,9 +112,14 @@ const renderSettings = () => {
     </ul>
     <h3 class="settings-group">Connections</h3>
     <ul class="settings-list">
-      ${settingRow('shield', 'QA access',
-        qa.valid ? `Valid until ${esc(fmt(qa.expires))}` : qa.saved ? `Expired ${esc(fmt(qa.expires))}` : 'Not saved',
-        qa.valid ? '<span class="pill ok">Valid</span>' : '<button id="settings-renew" class="small-btn">Renew</button>')}
+      ${(() => {
+        const st = qaState();
+        const value = st === 'renewing' ? 'Renewing: sign in to Cloudflare (and the admin) in the Chromium window that opened'
+          : qa.valid ? `Valid until ${esc(fmt(qa.expires))}`
+          : `${qa.saved ? `Expired ${esc(fmt(qa.expires))}` : 'Not saved'}. Tests can't run until it is renewed.${st === 'failed' ? ' The last renewal didn\'t finish.' : ''}`;
+        const aside = st === 'renewing' ? '<span class="pill warn">Renewing</span>' : qa.valid ? '<span class="pill ok">Valid</span>' : '<button type="button" id="settings-renew" class="small-btn">Renew</button>';
+        return settingRow('shield', 'QA access', value, aside);
+      })()}
       ${settingRow('ticket', 'Jira', overview.jiraSite ? `<a class="ext" href="${esc(overview.jiraSite)}" target="_blank" rel="noopener">${esc(host(overview.jiraSite))}${icon('external')}</a>` : '<span class="muted">Not set</span>')}
       ${settingRow('table', 'Google Sheet', overview.sheet ? `<a class="ext" href="${esc(overview.sheet)}" target="_blank" rel="noopener">Open the test plan${icon('external')}</a>` : '<span class="muted">Not set</span>')}
     </ul>
@@ -122,7 +127,7 @@ const renderSettings = () => {
   $('settings-session').onclick = () => { settings.close(); openSession('form'); };
   const renew = $('settings-renew');
   if (renew) renew.onclick = async () => {
-    try { await api('/api/qa-access', { method: 'POST' }); settings.close(); await refresh(); } catch (e) { alert(e.message); }
+    try { await api('/api/qa-access', { method: 'POST' }); await refresh(); } catch (e) { alert(e.message); }
   };
 };
 $('settings-open').onclick = () => { renderSettings(); settings.showModal(); };
@@ -165,6 +170,17 @@ const openSession = (mode) => {
 $('session-close').onclick = () => sessionDlg.close();
 sessionDlg.addEventListener('close', () => { sessionStream?.close(); sessionStream = null; });
 
+const sessionOutcome = (job, state) => {
+  const said = job?.result ? `<details class="outcome-text" open><summary>What the run said</summary><div class="md">${markdown(job.result)}</div></details>` : '';
+  if (['import-start', 'session-start'].includes(job?.action)) {
+    const fresh = (job.targets ?? []).filter(k => { const st = overview.stories.find(x => x.key === k); return st?.collectedAt && new Date(st.collectedAt) >= new Date(job.startedAt); });
+    const missed = (job.targets ?? []).filter(k => !fresh.includes(k));
+    if (!fresh.length) return `<div class="alert alert-bad outcome">${icon('cross')}<div><b>Nothing was ${job.action === 'import-start' ? 'imported' : 'collected'}.</b> The run ${state === 'done' ? 'stopped without collecting' : 'failed or was stopped'}; the inbox is unchanged.${said}</div></div>`;
+    return `<div class="alert alert-ok outcome">${icon('check')}<div><b>${job.action === 'import-start' ? 'Imported' : 'Collected'} ${esc(fresh.join(', '))}.</b>${missed.length ? ` Not collected: ${esc(missed.join(', '))}.` : ''} Open ${fresh.length > 1 ? 'them' : 'it'} in the inbox to prepare the test plan.${said.replace(' open>', '>')}</div></div>`;
+  }
+  return said ? `<div class="outcome-plain">${said}</div>` : '';
+};
+
 const renderSession = () => {
   const body = $('session-body');
   const v = sessionView;
@@ -186,6 +202,9 @@ const renderSession = () => {
       sessionStream.close();
       if (job?.state === 'running') await refresh();
       if (job.action.endsWith('-scope') && e.state === 'done' && overview.scope) { sessionView = { mode: 'scope' }; renderSession(); return; }
+      // Say what the run achieved, not only that it ended: a collect run can stop without collecting.
+      const ended = overview.jobs.find(j => j.id === v.id) ?? job;
+      $('session-actions').insertAdjacentHTML('beforebegin', sessionOutcome(ended, e.state));
       $('session-actions').innerHTML = `<button type="button" class="primary" id="session-done">${icon('check')} Close</button>`;
       $('session-done').onclick = () => sessionDlg.close();
     };
@@ -202,6 +221,14 @@ const renderSession = () => {
     body.innerHTML = `
       <p class="small muted">Looked up ${esc(fmt(sc.checkedAt))}. ${importing ? 'The tickets join the current session. A ticket already in the inbox is collected again, with its latest criteria.'
         : overview.session ? `Starting replaces the current session (${esc(overview.session.topic)}); its story folders stay.` : ''}</p>
+      ${(() => {
+        // Keys asked for that came back as another ticket (such as a sub-task listed as its parent).
+        if (!importing) return '';
+        const asked = overview.jobs.filter(j => j.action === 'import-scope').at(-1)?.targets ?? [];
+        const found = new Set([...stories.map(x => x.key), ...(sc.notFound ?? []).map(x => x.key)]);
+        const swapped = asked.filter(k => !found.has(k));
+        return swapped.length ? `<div class="alert alert-warn">${icon('alert')}<div><b>Not found as asked:</b> ${esc(swapped.join(', '))} ${swapped.length > 1 ? 'are' : 'is'} not in the list below; another ticket came back instead. Check the note below before importing.</div></div>` : '';
+      })()}
       ${sc.notFound?.length ? `<div class="alert alert-warn">${icon('alert')}<div><b>Not found:</b> ${sc.notFound.map(n => `${esc(n.key)} (${esc(n.reason)})`).join(', ')}</div></div>` : ''}
       ${stories.length ? `<ul class="scope-list">${stories.map(st => `
         <li><label><input type="checkbox" class="scope-pick" value="${esc(st.key)}" checked>
@@ -275,7 +302,13 @@ const renderSession = () => {
 // --- Left: inbox ------------------------------------------------------------------------
 
 // Each story sits in the first group that matches, in this order; the inbox shows them in GROUPS order.
-const jiraMove = (key) => overview.jira?.toMove?.find(m => m.key === key) ?? null;
+// A Jira check is per ticket ("keyChecks", from a check of one story) or for the whole list.
+const checkedAt = (key) => overview.jira?.keyChecks?.[key] ?? overview.jira?.checkedAt ?? null;
+// "I moved it" counts until a Jira check newer than the move says otherwise.
+const movedBy = (key) => { const m = overview.moves?.[key]; const c = checkedAt(key); return m && (!c || m.at > c) ? m : null; };
+const jiraStatus = (key) => movedBy(key)?.lane ?? overview.jira?.statuses?.[key] ?? null;
+const jiraChecking = (key) => overview.jobs.some(j => j.state === 'running' && (j.key === 'JIRA' || j.key === 'SESSION' || (j.action === 'jira-check' && j.key === key)));
+const jiraMove = (key) => movedBy(key) ? null : overview.jira?.toMove?.find(m => m.key === key) ?? null;
 const jiraRetest = (key) => overview.jira?.retest?.find(m => m.key === key) ?? null;
 const jiraFlag = (key) => overview.jira?.flags?.find(m => m.key === key) ?? null;
 const GROUPS = [
@@ -325,7 +358,7 @@ const renderInbox = () => {
   const item = (s, selectable) => `
     <div class="item-wrap">
       ${selectable && !isRunning(s.key) ? `<input type="checkbox" class="pick" aria-label="Select ${esc(s.key)} to prepare" value="${esc(s.key)}" ${selected.has(s.key) ? 'checked' : ''}>` : ''}
-      <a class="item ${story?.key === s.key ? 'on' : ''}" href="${s.jiraOnly ? esc(jiraUrl(s.key) ?? '#') : `#/${esc(s.key)}`}" ${s.jiraOnly ? 'target="_blank" rel="noopener"' : ''}>
+      <a class="item ${story?.key === s.key ? 'on' : ''}" href="#/${esc(s.key)}">
         <div class="item-top">
           <span class="key">${esc(s.key)}</span>
           <span class="flags">${isRunning(s.key) ? '<span class="pill accent">Running</span>' : ''}${jiraRetest(s.key) ? '<span class="pill info">Retest</span>' : ''}${jiraFlag(s.key) ? `<span class="pill warn" title="${esc(jiraFlag(s.key).flag)}">Check Jira</span>` : ''}${statePill(s.rowState, s.rowPartial)}</span>
@@ -342,7 +375,7 @@ const renderInbox = () => {
     const batch = g.id === 'prepare' && preparable.length
       ? `<button class="group-action" data-prepare="${esc((picked.length ? picked : preparable.map(s => s.key)).join(','))}">${picked.length ? `Prepare ${picked.length} selected` : `Prepare all ${preparable.length}`}</button>` : '';
     return `<section class="group group-${g.id}">
-      <header class="group-head"><h3>${esc(g.title)} <span class="count">${items.length}</span></h3>${batch}${g.id === 'move' && overview.jira?.checkedAt ? `<span class="group-meta">checked ${esc(fmt(overview.jira.checkedAt))}</span>` : ''}</header>
+      <header class="group-head"><h3>${esc(g.title)} <span class="count">${items.length}</span></h3>${batch}${g.id === 'move' ? `<button class="group-action" id="jira-check-all" title="Check every ticket with a result in Jira, without collecting${overview.jira?.checkedAt ? `. Last checked ${esc(fmt(overview.jira.checkedAt))}` : ''}" ${jiraChecking() ? 'disabled' : ''}>${icon('refresh')} ${jiraChecking() ? 'Checking…' : 'Check Jira'}</button>` : ''}</header>
       ${items.map(s => item(s, g.id === 'prepare')).join('')}
     </section>`;
   }).join('');
@@ -368,6 +401,8 @@ const renderInbox = () => {
   inboxEl.querySelectorAll('[data-scope]').forEach(b => b.onclick = () => { filter.scope = b.dataset.scope; renderInbox(); });
   $('sync').onclick = () => sessionJob() ? openSession() : startSync();
   $('import').onclick = () => openSession('import');
+  const checkAll = $('jira-check-all');
+  if (checkAll) checkAll.onclick = async () => { try { await api('/api/jira-check', { method: 'POST' }); await refresh(); } catch (e) { alert(e.message); } };
   inboxEl.querySelectorAll('.pick').forEach(c => c.onchange = () => {
     c.checked ? selected.add(c.value) : selected.delete(c.value);
     renderInbox();
@@ -428,6 +463,19 @@ $('filters-open').onclick = () => toggleFilters();
 
 // --- Middle: story context, configuration and test actions -------------------------------
 
+// The ticket's Jira status, with a check of this ticket alone (also for tickets not collected here).
+const jiraLine = () => `
+  <div class="jira-line">
+    ${icon('ticket')}
+    ${jiraChecking(story.key) ? '<span>Checking Jira…</span>'
+      : jiraStatus(story.key) ? `<span>Jira: <b>${esc(jiraStatus(story.key))}</b>${movedBy(story.key) ? ` <span class="muted">(moved by you ${esc(fmt(movedBy(story.key).at))})</span>` : checkedAt(story.key) ? ` <span class="muted">· checked ${esc(fmt(checkedAt(story.key)))}</span>` : ''}</span>`
+      : '<span class="muted">Jira status not checked yet</span>'}
+    <button class="icon-btn" data-jira-check title="Check this ticket in Jira (about half a minute)" aria-label="Check ${esc(story.key)} in Jira" ${jiraChecking(story.key) || isRunning(story.key) ? 'disabled' : ''}>${icon('refresh')}</button>
+  </div>`;
+const checkOne = async () => {
+  try { await api(`/api/stories/${story.key}/jira-check`, { method: 'POST' }); await refresh(); } catch (e) { alert(e.message); }
+};
+
 const renderDetail = () => {
   if (!story) {
     // Empty state: what waits, and a way straight into the most urgent story.
@@ -448,6 +496,35 @@ const renderDetail = () => {
       </div></div>`;
     return;
   }
+  const section = (title, body) => `<section class="section"><h2>${esc(title)}</h2>${body}</section>`;
+  if (story.notCollected) {
+    const m = story.move, moved = movedBy(story.key);
+    detailEl.innerHTML = `
+      <a class="back" href="#/">${icon('back')} Stories</a>
+      <section class="section story-title">
+        <h1>${esc(story.key)} ${esc(m.summary ?? '')}</h1>
+        <div class="facts">
+          <span>Not collected here</span>
+          ${m.tab ? `<span>${esc(m.tab)} row ${esc(m.row)}</span>` : ''}
+          ${jiraUrl(story.key) ? `<a href="${esc(jiraUrl(story.key))}" target="_blank" rel="noopener" class="ext">Open in Jira ${icon('external')}</a>` : ''}
+        </div>
+        ${jiraLine()}
+      </section>
+      <div class="alert alert-info">${icon('info')}<div><b>Not collected in this checkout.</b> The sheet has a result for it, but there's no test plan, test run or report here yet. To test it from the UI, <b>Import it</b>: the ticket is collected into the session and gets its own page with Prepare and Run tests.</div></div>
+      ${section('In the sheet', `<dl class="kv">
+        <dt>Result</dt><dd>${statePill(m.result)}</dd>
+        <dt>Test date</dt><dd>${esc(m.testDate || 'missing')}</dd>
+        <dt>Move to</dt><dd>${moved ? `${icon('check')} Moved to <b>${esc(moved.lane)}</b> by you, ${esc(fmt(moved.at))}` : `<b>${esc(m.moveTo)}</b>`}</dd>
+      </dl>
+      <div class="actions" style="margin-top:14px">
+        ${moved ? `<button data-moved="undo">${icon('back')} Undo</button>` : `<button class="primary" data-moved="${esc(m.moveTo)}">${icon('check')} I moved it</button>`}
+        <button data-import ${overview.session ? '' : 'disabled title="Start a session first"'}>${icon('import')} Import it</button>
+      </div>`)}`;
+    detailEl.querySelectorAll('[data-moved]').forEach(b => b.onclick = () => markMoved(b.dataset.moved));
+    detailEl.querySelectorAll('[data-jira-check]').forEach(b => b.onclick = checkOne);
+    detailEl.querySelector('[data-import]').onclick = () => { openSession('import'); $('import-keys').value = story.key; $('import-keys').dispatchEvent(new Event('input')); };
+    return;
+  }
   const src = story.source ?? {};
   const c = story.cases;
   const running = isRunning(story.key);
@@ -456,7 +533,6 @@ const renderDetail = () => {
   const canRun = c && e2e > 0;
   const qaOk = overview.qaAccess.valid;
   const acs = c?.story?.acceptanceCriteria ?? src.acceptanceCriteria ?? [];
-  const section = (title, body) => `<section class="section"><h2>${esc(title)}</h2>${body}</section>`;
   detailEl.innerHTML = `
     <a class="back" href="#/">${icon('back')} Stories</a>
     <section class="section story-title">
@@ -469,6 +545,7 @@ const renderDetail = () => {
         ${src.sheetRows?.length ? `<span>Sheet row ${esc(src.sheetRows.join(', '))}</span>` : ''}
         ${jiraUrl(story.key) ? `<a href="${esc(jiraUrl(story.key))}" target="_blank" rel="noopener" class="ext">Open in Jira ${icon('external')}</a>` : ''}
       </div>
+      ${jiraLine()}
       <div class="actions">
         ${!c ? `<button class="primary" data-action="prepare" ${running ? 'disabled' : ''}>${icon('prepare')} Prepare test plan</button>` : ''}
         ${canRun ? `<button class="primary" data-action="test" ${running || !qaOk ? 'disabled' : ''}>${icon(story.results ? 'refresh' : 'play')} ${story.results ? 'Run tests again' : 'Run tests'}</button>` : ''}
@@ -476,8 +553,8 @@ const renderDetail = () => {
         ${running ? '<span class="pill accent">Running…</span>' : ''}
         <span class="hint">${!c ? 'Writes the test plan from the story. Questions it can\'t settle land under Open questions.'
           : !e2e ? 'Every case is manual: test them by hand and record each result in the test plan below.'
-          : !qaOk ? 'Renew QA access first, from the bar at the top.'
-          : c.openQuestions?.length ? `${c.openQuestions.length} open question(s): <code>/refine ${esc(story.key)}</code> in chat.`
+          : !qaOk ? 'Renew QA access first, in Settings (bottom left).'
+          : c.openQuestions?.length ? `${plural(c.openQuestions.length, 'open question')}: answer ${c.openQuestions.length > 1 ? 'them' : 'it'} under Open questions below, so the tests check the right thing.`
           : `Runs <code>/test ${esc(story.key)}</code> through Claude Code.`}</span>
       </div>
     </section>
@@ -508,11 +585,47 @@ const renderDetail = () => {
         ${k.automation === 'e2e' ? '' : manualBlock(k)}
       </li>`).join('')}</ol>`) : ''}
 
-    ${c?.openQuestions?.length ? section('Open questions', `<ul class="plain">${c.openQuestions.map(q => `<li>${esc(q)}</li>`).join('')}</ul>`) : ''}
+    ${c?.openQuestions?.length ? section('Open questions', planQuestions(c.openQuestions, running)) : ''}
     ${c?.decisions?.length ? section('Decisions', `<ul class="plain">${c.decisions.map(d => `<li><b>${esc(d.question)}</b><br>${esc(d.answer)}</li>`).join('')}</ul>`) : ''}
     ${story.sourceText ? `<section class="section"><details><summary>Jira story and sheet row (source.md)</summary><div class="md">${markdown(story.sourceText)}</div></details></section>` : ''}`;
   detailEl.querySelectorAll('[data-action]').forEach(b => b.onclick = () => runAction(b.dataset.action));
+  detailEl.querySelectorAll('[data-jira-check]').forEach(b => b.onclick = () => { sideTab = 'activity'; checkOne(); });
   detailEl.querySelectorAll('.manual').forEach(bindManual);
+  bindPlanQuestions();
+};
+
+// The plan's open questions (from prepare or a test run), answered here and applied by /refine.
+const qText = (q) => typeof q === 'string' ? q : q?.question ?? q?.text ?? JSON.stringify(q);
+const planKey = () => `plan-answers:${story.key}`;
+const getPlanAnswers = () => { try { return JSON.parse(localStorage.getItem(planKey())) ?? {}; } catch { return {}; } };
+const setPlanAnswers = (all) => { try { Object.values(all).some(v => v?.trim()) ? localStorage.setItem(planKey(), JSON.stringify(all)) : localStorage.removeItem(planKey()); } catch { /* storage unavailable */ } };
+const planQuestions = (questions, running) => {
+  const answers = getPlanAnswers();
+  const n = questions.filter(q => answers[qText(q)]?.trim()).length;
+  return `
+    <p class="small muted">Answer what you can. Applying updates the test plan and records each answer under Decisions; questions you leave empty stay open. Nothing goes to Jira or the sheet.</p>
+    ${questions.map((q, i) => `
+      <div class="question">
+        <div class="md">${markdown(`**${i + 1}.** ${qText(q)}`)}</div>
+        <textarea class="answer plan-answer" rows="2" data-q="${i}" aria-label="Your answer to question ${i + 1}" placeholder="Your answer" ${running ? 'disabled' : ''}>${esc(answers[qText(q)] ?? '')}</textarea>
+      </div>`).join('')}
+    <div class="actions"><button class="primary" id="apply-answers" ${running || !n ? 'disabled' : ''}>${icon('check')} <span id="apply-label">${n ? `Apply ${plural(n, 'answer')}` : 'Apply answers'}</span></button></div>`;
+};
+const bindPlanQuestions = () => {
+  const questions = story.cases?.openQuestions ?? [];
+  detailEl.querySelectorAll('.plan-answer').forEach(a => a.oninput = () => {
+    const all = getPlanAnswers(); all[qText(questions[Number(a.dataset.q)])] = a.value; setPlanAnswers(all);
+    const n = questions.filter(q => all[qText(q)]?.trim()).length;
+    $('apply-label').textContent = n ? `Apply ${plural(n, 'answer')}` : 'Apply answers';
+    $('apply-answers').disabled = !n;
+  });
+  const apply = $('apply-answers');
+  if (apply) apply.onclick = async () => {
+    const all = getPlanAnswers();
+    const answers = questions.map(qText).filter(q => all[q]?.trim()).map(q => ({ question: q, answer: all[q].trim() }));
+    await runAction('refine', { answers });
+    if (isRunning(story.key)) setPlanAnswers({}); // kept until the run starts
+  };
 };
 
 // Recording a manual case: the tester's verdict goes into results.json, as a test run would.
@@ -598,15 +711,29 @@ const nextCard = () => {
   if (story.stage === 'reported' && r?.row?.sheetState) {
     const lane = MOVE_TO[r.row.sheetState];
     if (!lane || !jiraUrl(story.key)) return '';
+    const moved = movedBy(story.key);
+    if (moved) return `<div class="next-card finish"><div class="label">Done</div><div class="what">${icon('check')} Moved to <b>${esc(moved.lane)}</b></div>
+      <div class="small muted" style="margin:-4px 0 10px">By you, ${esc(fmt(moved.at))}. The next Jira check confirms it.</div>
+      <div class="buttons"><button data-moved="undo">${icon('back')} Undo</button></div></div>`;
+    // Already in that lane according to the last check: nothing left to do.
+    if (jiraStatus(story.key) === lane) return '';
     return `<div class="next-card finish"><div class="label">Last step</div><div class="what">Move the ticket to <b>${esc(lane)}</b> in Jira</div>
       <div class="small muted" style="margin:-4px 0 10px">By hand: the pipeline never moves tickets.</div>
-      <div class="buttons"><a class="button" href="${esc(jiraUrl(story.key))}" target="_blank" rel="noopener">${icon('external')} Open in Jira</a></div></div>`;
+      <div class="buttons"><a class="button" href="${esc(jiraUrl(story.key))}" target="_blank" rel="noopener">${icon('external')} Open in Jira</a><button data-moved="${esc(lane)}">${icon('check')} I moved it</button></div></div>`;
   }
   return '';
 };
 
+const markMoved = async (what) => {
+  const undo = what === 'undo';
+  try {
+    await api(`/api/stories/${story.key}/moved`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(undo ? { undo: true } : { lane: what }) });
+    await refresh();
+  } catch (e) { alert(e.message); }
+};
+
 const renderSide = () => {
-  if (!story) { sideEl.innerHTML = ''; return; }
+  if (!story || story.notCollected) { sideEl.innerHTML = ''; return; }
   const running = isRunning(story.key);
   sideTab = sideTab ?? (running ? 'activity' : story.stage === 'drafted' ? 'report' : 'results');
   const tabs = [['results', 'Results', false], ['report', 'Report', Boolean(story.report?.draft && !story.report.posted)], ['activity', 'Activity', running]];
@@ -621,6 +748,7 @@ const renderSide = () => {
     ${next ? `<div class="next-dock">${next}</div>` : ''}`;
   sideEl.querySelectorAll('[data-tab]').forEach(b => b.onclick = () => { sideTab = b.dataset.tab; renderSide(); });
   sideEl.querySelectorAll('.next-card [data-action]').forEach(b => b.onclick = () => runAction(b.dataset.action));
+  sideEl.querySelectorAll('[data-moved]').forEach(b => b.onclick = () => markMoved(b.dataset.moved));
   ({ results: sideResults, report: sideReport, activity: sideActivity })[sideTab]($('side-body'));
   if (sideTab !== 'activity') sideEl.querySelector('.pane-scroll').scrollTop = scrollTop;
 };
@@ -643,7 +771,7 @@ const sideResults = (el) => {
       : `Sheet row ${esc(r.row.sheetRow)}: ${statePill(r.row.sheetState)}`}</p>
     ${[...r.cases].sort((a, b) => (RANK[a.status] ?? 9) - (RANK[b.status] ?? 9)).map(k => `
       <div class="result-row is-${esc(k.status)}">
-        <div class="head">${icon({ passed: 'check', failed: 'cross', blocked: 'alert', flaky: 'alert' }[k.status] ?? 'info')}<span class="id">${esc(short(k.id))}</span>${k.manual ? `${statePill(k.manual.result)}<span class="pill">by hand</span>` : `<span class="pill ${CASE_CLS[k.status] ?? ''}">${esc(k.status === 'not-automated' ? 'manual' : k.status)}</span>`}${k.uncertain ? '<span class="pill warn">uncertain</span>' : ''}</div>
+        <div class="head">${icon(k.manual ? { 'Passed': 'check', 'Passed with remarks': 'check', 'Failed': 'cross' }[k.manual.result] ?? 'alert' : { passed: 'check', failed: 'cross', blocked: 'alert', flaky: 'alert' }[k.status] ?? 'info')}<span class="id">${esc(short(k.id))}</span>${k.manual ? `${statePill(k.manual.result)}<span class="pill">by hand</span>` : `<span class="pill ${CASE_CLS[k.status] ?? ''}">${esc(k.status === 'not-automated' ? 'manual' : k.status)}</span>`}${k.uncertain ? '<span class="pill warn">uncertain</span>' : ''}</div>
         <div style="margin-top:3px">${esc(k.title)}</div>
         ${k.status === 'failed' || k.status === 'blocked' ? `<div class="case-detail">${k.expected ? `<b>Expected</b> ${esc(k.expected)}<br>` : ''}${k.actual ? `<b>Actual</b> ${esc(k.actual)}` : ''}</div>` : ''}
         ${k.notes && !k.manual ? `<div class="case-detail">${esc(k.notes)}</div>` : ''}
@@ -1021,10 +1149,14 @@ const markdown = (md) => {
 const loadOverview = async () => { overview = await api('/api/overview'); renderNotice(); renderFooter(); };
 const loadStory = async (key) => {
   if (!key) { story = null; return; }
-  try { story = await api(`/api/stories/${key}`); } catch { story = null; }
+  try { story = await api(`/api/stories/${key}`); } catch {
+    // On the move list but never collected here: a details page from the Jira check alone.
+    const move = overview.jira?.toMove?.find(m => m.key === key);
+    story = move ? { key, notCollected: true, move, jobs: [] } : null;
+  }
 };
 const render = () => {
-  document.body.classList.toggle('has-story', Boolean(story));
+  document.body.classList.toggle('has-story', Boolean(story) && !story.notCollected);
   renderInbox(); renderDetail(); renderSide();
 };
 const route = async () => {

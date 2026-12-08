@@ -70,6 +70,15 @@ codes, tokens, or cookie values. Those live in `.env.e2e` and
   `browser.waitForPopup` to bring it to the front. Adding a login to a
   Google account asks to confirm with Google again. The popup did not open
   reliably, so keep such cases manual.
+- Google and Apple ("Doorgaan met Google", "Doorgaan met Apple") also sign
+  in through Firebase Authentication in a popup: the popup opens the QA
+  Firebase project's `/__/auth/handler`, which sends on to the provider with
+  that handler as `redirect_uri`. A check of the provider's configuration
+  reads `redirect_uri` and `client_id` from the popup's URL once it reaches
+  `accounts.google.com` or `appleid.apple.com` (via `browser.waitForPopup`),
+  without signing in. Google's sign-in page renders headless; Apple's
+  authorize page stays blank headless (no form, no error), so whether Apple
+  accepts the client is checked by hand in a normal browser.
 - Facebook ("Doorgaan met Facebook") opens the QA Firebase sign-in handler
   in a popup. Cancelling (closing the popup) runs headless and needs no
   Facebook account; afterwards the sign-in buttons stay disabled for about

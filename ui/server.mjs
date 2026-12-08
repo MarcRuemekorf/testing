@@ -157,6 +157,7 @@ const overview = () => {
     qaAccess: qaAccess(),
     stories: listStories(),
     jira: readJson(join(CASES, '.status.json')),
+    moves: readJson(join(CASES, '.moves.json')) ?? {},
     scope: readJson(join(CASES, '.scope.json')),
     jobs: [...jobs.values()].map(publicJob),
   };
@@ -243,8 +244,9 @@ const ACTIONS = {
   test: (key) => ({
     title: `Run tests for ${key}`,
     prompt: `/test ${key}`,
-    system: `${HEADLESS} Never post to Jira and never write to the sheet in this run.`,
-    allowed: READ_TOOLS, disallowed: WRITE_TOOLS,
+    system: `${HEADLESS} Never post to Jira and never write to the sheet in this run. You may use the e2e MCP tools to look at the app live while writing the tests. When you stop on questions, add each one that isn't in openQuestions of test-cases/${key}/cases.json yet to that list, worded so the tester can answer it in the UI on its own: the tester answers them there, not in your final message.`,
+    // The e2e MCP server drives the app live while the tests are written (the e2e skill's workflow).
+    allowed: [...READ_TOOLS, 'mcp__e2e'], disallowed: WRITE_TOOLS,
   }),
   'report-draft': (key, body) => {
     const feedback = reportFeedback(body);
@@ -280,13 +282,23 @@ ACTIONS.prepare = (keys) => ({
 });
 
 // Sync: collect the session's topic again, then the Jira half of /status into .status.json.
-const STATUS_JSON = `{ "checkedAt": "<ISO>", "toMove": [{ "key", "summary", "tab", "row", "result", "testDate", "jira", "moveTo" }], "retest": [{ "key", "tab", "row", "result", "testDate", "jira" }], "noMove": [{ "key", "tab", "row", "result" }], "flags": [{ "key", "tab", "row", "tester", "sheet", "jira", "flag" }] }`;
+const STATUS_JSON = `{ "checkedAt": "<ISO>", "statuses": { "<KEY>": "<current Jira status>" }, "toMove": [{ "key", "summary", "tab", "row", "result", "testDate", "jira", "moveTo" }], "retest": [{ "key", "tab", "row", "result", "testDate", "jira" }], "noMove": [{ "key", "tab", "row", "result" }], "flags": [{ "key", "tab", "row", "tester", "sheet", "jira", "flag" }] }`;
 ACTIONS.sync = (topic) => ({
   title: `Sync session ${topic}`,
   prompt: `/collect topic:"${topic}"`,
   system: `${HEADLESS} This is a sync of the current session, started by the tester from the testing UI. Collect the topic "${topic}" again and add to the current session: don't start a new one and don't ask to confirm the scope, the tester confirmed it in advance. Only when it would add more than 10 stories that aren't in the session yet, stop before collecting and list them. Afterwards, do step 6 of .claude/skills/status/SKILL.md ("To move in Jira" and the other sheet-vs-Jira flags, for every row of the session's tester with a result) and write the findings to test-cases/.status.json as ${STATUS_JSON}, with dates as DD-MM-YYYY. Read only: never write to the sheet or Jira. End with a short summary: stories added, criteria that changed, tickets to move.`,
   allowed: READ_TOOLS, disallowed: WRITE_TOOLS,
 });
+// The Jira half of /status alone, for every row of the tester or for one story: no collect.
+ACTIONS['jira-check'] = (key) => ({
+  title: key ? `Check ${key} in Jira` : 'Check Jira',
+  prompt: '/status',
+  system: `${HEADLESS} Started from the testing UI to refresh Jira statuses only. Do step 6 of the status skill ("To move in Jira" and the other sheet-vs-Jira flags) ${key ? `for ${key} only` : "for every row of the session's tester with a result"}; skip steps 2 to 5 and 7, and collect nothing. ${key
+    ? `Then update test-cases/.status.json (shape ${STATUS_JSON}) for ${key} only: remove ${key} from every list, add what holds now, set "statuses"["${key}"], and set "keyChecks"["${key}"] to the current ISO time. Keep everything else in the file as it is; create the file in that shape if it doesn't exist.`
+    : `Then write test-cases/.status.json as ${STATUS_JSON}, with "statuses" for every row checked; drop "keyChecks".`} Dates as DD-MM-YYYY. Read only: never write to the sheet or Jira. End with one line per ticket that changed.`,
+  allowed: READ_TOOLS, disallowed: WRITE_TOOLS,
+});
+
 // A new session, in two runs: the scope first (nothing written but .scope.json), then the collect itself.
 const SCOPE_JSON = `{ "mode": "session" or "import", "topic", "checkedAt": "<ISO>", "stories": [{ "key", "summary", "status", "rows": [<row numbers>] }], "notFound": [{ "key", "reason" }], "missingName": [{ "key", "tab", "row" }], "othersRows": [{ "key", "tab", "row", "tester" }], "skipped": [{ "key", "tab", "row", "reason" }], "notes": "<anything odd, or empty>" }`;
 ACTIONS['session-scope'] = (topic) => ({
@@ -306,7 +318,7 @@ ACTIONS['session-start'] = (topic, keys) => ({
 ACTIONS['import-scope'] = (topic, keys) => ({
   title: `Look up ${keys.length === 1 ? keys[0] : `${keys.length} tickets`}`,
   prompt: `/collect ${keys.join(' ')}`,
-  system: `${HEADLESS} The tester imports these tickets into the current session (topic "${topic}") from the testing UI: ${keys.join(', ')}. Take every sheet row of these keys whatever its topic (the tester chose this for imports); rows assigned to another tester are still left out. Do steps 1 to 3 of collect only: resolve the scope for exactly these keys, then write it to test-cases/.scope.json as ${SCOPE_JSON} with "mode": "import" and "topic": "${topic}", and stop. Keys that aren't on this Jira site, or that don't exist, go in "notFound" with the reason; a sub-task goes in "stories" as its parent story, with the reason in "notes". Don't write source.md and don't change config.json: the tester confirms first.`,
+  system: `${HEADLESS} The tester imports these tickets into the current session (topic "${topic}") from the testing UI: ${keys.join(', ')}. Take every sheet row of these keys whatever its topic (the tester chose this for imports); rows assigned to another tester are still left out. Do steps 1 to 3 of collect only: resolve the scope for exactly these keys, then write it to test-cases/.scope.json as ${SCOPE_JSON} with "mode": "import" and "topic": "${topic}", and stop. Keys that aren't on this Jira site, or that don't exist, go in "notFound" with the reason; a sub-task with its own sheet row goes in "stories" as itself (its parent only as context, in "notes"); a sub-task without its own row goes in as its parent story, with the reason in "notes". Don't write source.md and don't change config.json: the tester confirms first.`,
   allowed: READ_TOOLS, disallowed: WRITE_TOOLS,
 });
 ACTIONS['import-start'] = (topic, keys) => ({
@@ -316,21 +328,41 @@ ACTIONS['import-start'] = (topic, keys) => ({
   allowed: READ_TOOLS, disallowed: WRITE_TOOLS,
 });
 
+// The tester's answers to the plan's open questions, applied by /refine without asking.
+ACTIONS.refine = (key, body) => {
+  const answers = (Array.isArray(body?.answers) ? body.answers : []).slice(0, 30)
+    .map(a => ({ question: String(a?.question ?? '').slice(0, 3000), answer: String(a?.answer ?? '').trim().slice(0, 3000) }))
+    .filter(a => a.question && a.answer);
+  return {
+    title: `Apply ${answers.length} answer${answers.length === 1 ? '' : 's'} to ${key}`,
+    prompt: `/refine ${key}`,
+    system: `${HEADLESS} The tester answered open questions of test-cases/${key}/cases.json in the testing UI; the answers are below (JSON), each with the question as it stands in openQuestions. Apply each answer the way the refine skill does: change the affected cases, move the question from openQuestions to decisions (question, answer, decidedAt, cases), and keep the rest of the plan as it is. Don't ask anything and don't go through the other questions: questions without an answer stay open as they are. If an answer leaves the question unsettled, keep it open and add the follow-up question to openQuestions, worded so the tester can answer it in the UI. Only edit cases.json. End with one line per question: what changed.
+
+Answers (JSON): ${JSON.stringify(answers)}`,
+    allowed: PREPARE_TOOLS, disallowed: NO_CONNECTORS,
+    count: answers.length,
+  };
+};
+
 const jobs = new Map();
 const QA_JOB = 'QA-ACCESS';
-const publicJob = (j) => ({ id: j.id, key: j.key, keys: j.keys, action: j.action, title: j.title, state: j.state, startedAt: j.startedAt, endedAt: j.endedAt, result: j.result });
+const publicJob = (j) => ({ id: j.id, key: j.key, keys: j.keys, targets: j.targets, action: j.action, title: j.title, state: j.state, startedAt: j.startedAt, endedAt: j.endedAt, result: j.result });
 const busy = (key) => [...jobs.values()].some(j => j.state === 'running' && j.keys.includes(key));
 
 // Session jobs rewrite source.md and config.json, so they hold every session story while they run.
 const SESSION_JOB = 'SESSION';
 const sessionBusy = () => [...jobs.values()].some(j => j.state === 'running' && j.key === SESSION_JOB);
+// Sync and the Jira checks all write .status.json: one at a time.
+const JIRA_JOB = 'JIRA';
+const jiraBusy = () => sessionBusy() || [...jobs.values()].some(j => j.state === 'running' && (j.key === JIRA_JOB || j.action === 'jira-check'));
 const startSessionJob = (action, topic, keys = []) => {
   if (sessionBusy()) throw new Error('A sync or session run is already going');
+  if (action === 'sync' && jiraBusy()) throw new Error('Wait for the Jira check to finish');
   const config = readJson(join(CASES, 'config.json'));
   const held = action.endsWith('-scope') ? [] : [...new Set([...(config?.session?.stories ?? []), ...keys])];
   const taken = held.filter(busy);
   if (taken.length) throw new Error(`Wait for the runs on ${taken.join(', ')} to finish`);
-  return launch(SESSION_JOB, held, action, ACTIONS[action](topic, keys));
+  return launch(SESSION_JOB, held, action, { ...ACTIONS[action](topic, keys), targets: keys });
 };
 
 const startJob = (keys, action, body) => {
@@ -345,7 +377,7 @@ const startJob = (keys, action, body) => {
 const launch = (key, keys, action, spec) => {
   mkdirSync(JOBS_DIR, { recursive: true });
   const id = `${Date.now()}-${key}-${action}`;
-  const job = { id, key, keys, action, title: spec.title, state: 'running', startedAt: new Date().toISOString(), endedAt: null, result: null, events: [], listeners: new Set(), log: join(JOBS_DIR, `${id}.jsonl`) };
+  const job = { id, key, keys, targets: spec.targets ?? keys, action, title: spec.title, state: 'running', startedAt: new Date().toISOString(), endedAt: null, result: null, events: [], listeners: new Set(), log: join(JOBS_DIR, `${id}.jsonl`) };
   jobs.set(id, job);
   const args = ['-p', spec.prompt, '--output-format', 'stream-json', '--verbose', '--permission-mode', 'acceptEdits',
     '--append-system-prompt', spec.system, '--allowedTools', ...spec.allowed, '--disallowedTools', ...spec.disallowed];
@@ -430,6 +462,12 @@ const server = createServer(async (req, res) => {
       if (!existsSync(join(CASES, m[1]))) return send(res, 404, { error: 'not found' });
       return send(res, 200, { ...readStory(m[1], true), jobs: [...jobs.values()].filter(j => j.keys.includes(m[1])).map(publicJob) });
     }
+    if ((m = p.match(/^\/api\/stories\/([A-Z0-9-]+)\/refine$/)) && req.method === 'POST' && KEY.test(m[1])) {
+      if (!existsSync(join(CASES, m[1], 'cases.json'))) return send(res, 400, { error: `${m[1]} has no test plan yet` });
+      const body = await readBody(req);
+      if (!ACTIONS.refine(m[1], body).count) return send(res, 400, { error: 'Write an answer to at least one question' });
+      return send(res, 202, startJob([m[1]], 'refine', body));
+    }
     if ((m = p.match(/^\/api\/stories\/([A-Z0-9-]+)\/(prepare|test|report-draft|report-post)$/)) && req.method === 'POST' && KEY.test(m[1])) {
       if (m[2] === 'prepare' && !existsSync(join(CASES, m[1], 'source.md'))) return send(res, 400, { error: `${m[1]} isn't collected` });
       if (m[2].startsWith('report-')) {
@@ -450,6 +488,24 @@ const server = createServer(async (req, res) => {
     if ((m = p.match(/^\/api\/stories\/([A-Z0-9-]+)\/manual$/)) && req.method === 'POST' && KEY.test(m[1])) {
       if (busy(m[1]) || sessionBusy()) return send(res, 409, { error: 'Wait for the run to finish' });
       return send(res, 200, recordManual(m[1], await readBody(req)));
+    }
+    // The tester moved a ticket in Jira by hand: recorded locally until the next Jira check.
+    if ((m = p.match(/^\/api\/stories\/([A-Z0-9-]+)\/moved$/)) && req.method === 'POST' && KEY.test(m[1])) {
+      const { lane, undo } = await readBody(req);
+      const moves = readJson(join(CASES, '.moves.json')) ?? {};
+      if (undo) delete moves[m[1]];
+      else if (['Next version', 'More Work Required'].includes(lane)) moves[m[1]] = { lane, at: new Date().toISOString() };
+      else return send(res, 400, { error: 'Unknown lane' });
+      writeFileSync(join(CASES, '.moves.json'), JSON.stringify(moves, null, 2) + '\n');
+      return send(res, 200, { ok: true });
+    }
+    if ((m = p.match(/^\/api\/stories\/([A-Z0-9-]+)\/jira-check$/)) && req.method === 'POST' && KEY.test(m[1])) {
+      if (jiraBusy()) return send(res, 409, { error: 'A Jira check or sync is already running' });
+      return send(res, 202, startJob([m[1]], 'jira-check'));
+    }
+    if (p === '/api/jira-check' && req.method === 'POST') {
+      if (jiraBusy()) return send(res, 409, { error: 'A Jira check or sync is already running' });
+      return send(res, 202, launch(JIRA_JOB, [], 'jira-check', ACTIONS['jira-check'](null)));
     }
     if (p === '/api/sync' && req.method === 'POST') {
       const topic = readJson(join(CASES, 'config.json'))?.session?.topic;
