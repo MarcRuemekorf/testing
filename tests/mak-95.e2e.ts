@@ -4,8 +4,9 @@ import { expect, credentials, type TestFixtures } from 'e2e';
 const LOGIN_SCREEN = /^https:\/\/qa\.login\.makkelijk\.nl\/inloggen/;
 // The app may add ?uitnodiging=... to the address.
 const OVERVIEW = /^https:\/\/qa\.app\.makkelijk\.nl\/overzicht(\?|$)/;
-// AC2's message, the same for an address in use and a free one.
-const SENT = 'We hebben je ter verificatie een e-mail gestuurd.';
+// The message for an address in use and a free one alike. The tester chose this text
+// over AC2's 'We hebben je ter verificatie een e-mail gestuurd.' (decision 08-12-2026).
+const SENT = 'Bevestig je nieuwe e-mailadres via de link in je e-mail.';
 
 type Fixtures = Pick<TestFixtures & WebFixtures, 'app' | 'screen' | 'browser'>;
 
