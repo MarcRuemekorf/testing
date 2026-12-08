@@ -54,7 +54,9 @@ const manualAfterReport = (f) => f.report?.posted && (f.results?.cases ?? []).so
 const stageOf = (f) => {
   // Never 'drafted' then: the posted report.md still holds the old drafts, which must not be posted again.
   if (manualAfterReport(f)) return 'tested';
-  if (f.report?.posted) return 'reported';
+  // context.md: every case needs a result before the sheet and Jira are updated, so a story
+  // reported with manual cases still open isn't done: it waits for those results.
+  if (f.report?.posted) return manualOpen(f) ? 'tested' : 'reported';
   if (f.report?.draft) return 'drafted';
   if (f.results) return 'tested';
   if (f.cases) return 'prepared';
@@ -72,11 +74,14 @@ const nextStep = (s) => {
     case 'collected': return { label: 'Prepare the test plan', action: 'prepare' };
     case 'prepared': return e2e ? { label: 'Run the tests', action: 'test' } : { label: `${manualOpen(s)} manual cases to test`, action: null };
     case 'tested': {
-      if (s.results?.row) return { label: 'Draft the report', action: 'report-draft' };
       const open = manualOpen(s);
-      return open ? { label: `${open} manual case${open > 1 ? 's' : ''} to test`, action: null } : { label: 'Nothing automated: row left unchanged', action: null };
+      if (open) return { label: `${open} manual case${open > 1 ? 's' : ''} to test`, action: null };
+      return s.results?.row ? { label: 'Draft the report', action: 'report-draft' } : { label: 'Nothing automated: row left unchanged', action: null };
     }
-    case 'drafted': return { label: 'Review and approve the report', action: 'report-post' };
+    case 'drafted': {
+      const open = manualOpen(s);
+      return open ? { label: `${open} manual case${open > 1 ? 's' : ''} to test before posting`, action: null } : { label: 'Review and approve the report', action: 'report-post' };
+    }
     case 'reported': return { label: 'Done. Move the ticket in Jira by hand', action: null };
     default: return { label: '', action: null };
   }
@@ -104,6 +109,9 @@ const readStory = (key, full = false) => {
   const testFile = `tests/${key.toLowerCase()}.e2e.ts`;
   s.testFile = existsSync(join(ROOT, testFile)) ? testFile : null;
   s.stage = stageOf(s);
+  s.manualOpen = manualOpen(s);
+  s.reportedEarly = Boolean(s.report?.posted) && s.manualOpen > 0;
+  s.rowPartial = Boolean(s.results?.row) && s.manualOpen > 0 && !s.reportedEarly;
   s.next = nextStep(s);
   if (full) s.sourceText = sourceText;
   return s;
@@ -123,7 +131,9 @@ const listStories = () => {
       counts: { cases: cases.length, e2e: cases.filter(c => c.automation === 'e2e').length, open: s.cases?.openQuestions?.length ?? 0, manual: cases.length - cases.filter(c => c.automation === 'e2e').length, manualOpen: manualOpen(s) },
       summaryCounts: s.results?.summary ?? null,
       rowState: s.results?.row?.sheetState ?? null,
-      reported: Boolean(s.report?.posted),
+      reported: Boolean(s.report?.posted), reportedEarly: s.reportedEarly,
+      // A result some cases are still missing: shown as "so far", never recorded (context.md).
+      rowPartial: Boolean(s.results?.row) && s.manualOpen > 0 && !s.reportedEarly,
     };
   });
 };
@@ -198,16 +208,15 @@ const recordManual = (key, { caseId, result, note }) => {
     Object.assign(rc, { status: 'not-automated', classification: null, uncertain: false, sheetState: null });
   }
 
-  // The ticket's row: the worst result of the cases that have one. A manual-only story gets its
-  // row once every manual case has a result, so a half-tested ticket isn't reported.
+  // The ticket's row: the worst result of the cases that have one. "pending" lists the manual cases
+  // still without a result; nothing is recorded while it isn't empty (context.md).
   const withState = results.cases.filter(c => c.sheetState && !['not-automated', 'skipped'].includes(c.status));
-  const manualLeft = plan.cases.filter(c => c.automation !== 'e2e' && !results.cases.find(r => r.id === c.id)?.manual).length;
-  const anyE2e = results.cases.some(c => c.sheetState && !c.manual);
   const rank = (st) => { const i = WORST.indexOf(st); return i < 0 ? 1.5 : i; };
   const worst = withState.sort((a, b) => rank(a.sheetState) - rank(b.sheetState))[0];
   const rowCase = plan.cases.find(c => c.sheetRow);
-  results.row = worst && rowCase && (anyE2e || !manualLeft)
-    ? { sheetTab: rowCase.sheetTab, sheetRow: rowCase.sheetRow, sheetState: worst.sheetState, basis: withState.filter(c => c.sheetState === worst.sheetState).map(c => c.id) }
+  const pending = plan.cases.filter(c => c.automation !== 'e2e' && !results.cases.find(r => r.id === c.id)?.manual).map(c => c.id);
+  results.row = worst && rowCase
+    ? { sheetTab: rowCase.sheetTab, sheetRow: rowCase.sheetRow, sheetState: worst.sheetState, basis: withState.filter(c => c.sheetState === worst.sheetState).map(c => c.id), pending }
     : null;
   const count = (st) => results.cases.filter(c => c.status === st).length;
   results.summary = { passed: count('passed'), failed: count('failed'), flaky: count('flaky'), skipped: count('skipped'), blocked: count('blocked'), notAutomated: count('not-automated') };
@@ -409,6 +418,10 @@ const server = createServer(async (req, res) => {
     }
     if ((m = p.match(/^\/api\/stories\/([A-Z0-9-]+)\/(prepare|test|report-draft|report-post)$/)) && req.method === 'POST' && KEY.test(m[1])) {
       if (m[2] === 'prepare' && !existsSync(join(CASES, m[1], 'source.md'))) return send(res, 400, { error: `${m[1]} isn't collected` });
+      if (m[2].startsWith('report-')) {
+        const open = readStory(m[1]).manualOpen;
+        if (open) return send(res, 400, { error: `${m[1]} has ${open} manual case${open > 1 ? 's' : ''} without a result. Every case needs a result before the sheet and Jira are updated.` });
+      }
       return send(res, 202, startJob([m[1]], m[2], await readBody(req)));
     }
     if (p === '/api/prepare' && req.method === 'POST') {

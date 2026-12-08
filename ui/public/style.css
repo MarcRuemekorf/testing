@@ -414,3 +414,6 @@ dl.case-detail dd { margin: 0; overflow-wrap: anywhere; }
 .confirm-list b { margin-right: 4px; }
 button.primary.danger { background: #d92d20; }
 button.primary.danger:hover { background: #d92d20; filter: brightness(1.08); }
+.item-foot .early { color: var(--warn); font-weight: 600; }
+.story-title + .alert { margin: 0 0 8px; }
+.pill.partial { box-shadow: inset 0 0 0 1px currentColor; background: transparent; }

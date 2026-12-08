@@ -97,7 +97,10 @@ result in the sheet, for the sheet-vs-Jira check only (step 6).
    Use the changelog to tell a ticket that was never moved from one that
    came back: when it entered QA Testing **after** the sheet's Test date,
    it was moved and has returned, so it is "ready for a retest", not "to
-   move". Entered on or before the Test date: to move. Not testable has
+   move". Entered on or before the Test date: to move, unless the story's
+   folder has manual cases without a result while `context.md` requires
+   every case to have one: then list it as "manual cases open" (with the
+   count), not as to move. Not testable has
    no target lane in the rules: list it separately as "no move defined".
    Give the Test date with each row, or say it is missing.
 

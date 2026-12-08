@@ -179,7 +179,11 @@ whole ticket. Add a top-level
 `row: { "sheetTab", "sheetRow", "sheetState", "basis": [<case ids that decided it>] }`,
 combining the cases as `context.md` says (for example "the worst result
 counts"). When no case of the ticket was automated, set `row` to `null`,
-which leaves the row unchanged. A
+which leaves the row unchanged. When manual cases have no result yet (no
+`manual` field), still combine the cases that do have one, and add
+`"pending": [<ids of the cases without a result>]` to `row`: the UI shows
+it as the result so far, and report records nothing while `pending` isn't
+empty (when `context.md` requires every case to have a result). A
 `test-defect` never remains in the final results, because it gets fixed and
 rerun. If an outcome has no mapping, stop and ask, then suggest adding the
 mapping with `/setup`.

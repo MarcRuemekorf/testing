@@ -59,7 +59,7 @@ const CASE_CLS = { passed: 'ok', failed: 'bad', blocked: 'warn', flaky: 'warn' }
 // The tester moves the ticket in Jira by hand once the result is recorded (context.md).
 const MOVE_TO = { Passed: 'Next version', 'Passed with remarks': 'Next version', Failed: 'More Work Required', Blocked: 'More Work Required' };
 const stagePill = (s) => `<span class="stage stage-${esc(s)}"><i aria-hidden="true"></i>${esc(STAGES[s]?.label ?? s)}</span>`;
-const statePill = (s) => s ? `<span class="pill ${STATE_CLS[s] ?? ''}">${esc(s)}</span>` : '';
+const statePill = (s, partial = false) => s ? `<span class="pill ${STATE_CLS[s] ?? ''}${partial ? ' partial' : ''}" ${partial ? 'title="Result of the cases tested so far. The sheet waits until every case has a result."' : ''}>${esc(s)}${partial ? ' so far' : ''}</span>` : '';
 const isRunning = (key) => overview?.jobs.some(j => j.state === 'running' && (j.keys ?? [j.key]).includes(key));
 const jiraUrl = (key) => overview?.jiraSite ? `${overview.jiraSite}/browse/${key}` : null;
 
@@ -246,7 +246,8 @@ const jiraRetest = (key) => overview.jira?.retest?.find(m => m.key === key) ?? n
 const jiraFlag = (key) => overview.jira?.flags?.find(m => m.key === key) ?? null;
 const GROUPS = [
   { id: 'act', title: 'Needs you', match: s => s.next.action && s.stage !== 'collected' },
-  { id: 'move', title: 'Move in Jira', match: s => Boolean(jiraMove(s.key)) },
+  // Every case needs a result first (context.md): open manual cases keep a ticket out of here.
+  { id: 'move', title: 'Move in Jira', match: s => Boolean(jiraMove(s.key)) && !s.counts?.manualOpen },
   { id: 'prepare', title: 'To prepare', match: s => s.stage === 'collected' },
   { id: 'stuck', title: 'Manual tests', match: s => !s.next.action && ['prepared', 'tested'].includes(s.stage) },
   { id: 'done', title: 'Reported', match: s => s.stage === 'reported' },
@@ -272,11 +273,11 @@ const filterCount = () => Object.values(activeFilters).reduce((n, v) => n + (v?.
 const passesFilters = (s) => Object.entries(activeFilters).every(([k, vals]) => !vals?.length || vals.includes(FILTERS[k].of(s)));
 
 const itemFoot = (s) => {
-  const move = jiraMove(s.key);
+  const move = s.counts?.manualOpen ? null : jiraMove(s.key);
   if (move) return `<span class="move-to">${icon('send')} Move to ${esc(move.moveTo)}</span>${move.testDate ? `<span>tested ${esc(move.testDate)}</span>` : ''}`;
   const c = s.counts;
   const manual = c?.manual && ['prepared', 'tested'].includes(s.stage) && !s.next.action
-    ? `<span>${c.manual - c.manualOpen}/${c.manual} tested by hand</span>` : '';
+    ? `<span>${c.manual - c.manualOpen}/${c.manual} tested by hand</span>${s.reportedEarly ? '<span class="early">result already in the sheet</span>' : ''}` : '';
   return `${stagePill(s.stage)}${manual}${s.tier ? `<span>${esc(s.tier)}</span>` : ''}${s.lane ? `<span>${esc(s.lane)}</span>` : ''}`;
 };
 
@@ -293,7 +294,7 @@ const renderInbox = () => {
       <a class="item ${story?.key === s.key ? 'on' : ''}" href="${s.jiraOnly ? esc(jiraUrl(s.key) ?? '#') : `#/${esc(s.key)}`}" ${s.jiraOnly ? 'target="_blank" rel="noopener"' : ''}>
         <div class="item-top">
           <span class="key">${esc(s.key)}</span>
-          <span class="flags">${isRunning(s.key) ? '<span class="pill accent">Running</span>' : ''}${jiraRetest(s.key) ? '<span class="pill info">Retest</span>' : ''}${jiraFlag(s.key) ? `<span class="pill warn" title="${esc(jiraFlag(s.key).flag)}">Check Jira</span>` : ''}${statePill(s.rowState)}</span>
+          <span class="flags">${isRunning(s.key) ? '<span class="pill accent">Running</span>' : ''}${jiraRetest(s.key) ? '<span class="pill info">Retest</span>' : ''}${jiraFlag(s.key) ? `<span class="pill warn" title="${esc(jiraFlag(s.key).flag)}">Check Jira</span>` : ''}${statePill(s.rowState, s.rowPartial)}</span>
         </div>
         <div class="desc">${esc(s.summary)}</div>
         <div class="item-foot">${itemFoot(s)}</div>
@@ -444,6 +445,8 @@ const renderDetail = () => {
           : `Runs <code>/test ${esc(story.key)}</code> through Claude Code.`}</span>
       </div>
     </section>
+
+    ${story.reportedEarly ? `<div class="alert alert-warn">${icon('alert')}<div><b>Reported before every case had a result.</b> ${plural(story.manualOpen, 'manual case')} still ${story.manualOpen > 1 ? 'need' : 'needs'} a result. Record ${story.manualOpen > 1 ? 'them' : 'it'} in the test plan; the story then asks for a new report, which updates the sheet and Jira. Don't move the ticket until then.</div></div>` : ''}
 
     ${c ? section('Configuration', `<dl class="kv">
         <dt>Session</dt><dd>${esc(c.session?.tester ?? '')} · ${esc(c.session?.topic ?? '')}</dd>
@@ -599,7 +602,9 @@ const sideResults = (el) => {
         <div class="tally-legend">${parts.map(([k, n]) => `<span class="lg-${k}"><i aria-hidden="true"></i>${n} ${k}</span>`).join('')}</div>
       </div>`;
     })()}
-    <p class="run-meta">Run ${esc(fmt(r.runAt))}. ${r.row ? `Sheet row ${esc(r.row.sheetRow)}: ${statePill(r.row.sheetState)}` : 'Sheet row left unchanged.'}</p>
+    <p class="run-meta">Run ${esc(fmt(r.runAt))}. ${!r.row ? 'Sheet row left unchanged.'
+      : story.rowPartial ? `Result so far: ${statePill(r.row.sheetState, true)} Sheet row ${esc(r.row.sheetRow)} waits for ${plural(story.manualOpen, 'manual case')}.`
+      : `Sheet row ${esc(r.row.sheetRow)}: ${statePill(r.row.sheetState)}`}</p>
     ${[...r.cases].sort((a, b) => (RANK[a.status] ?? 9) - (RANK[b.status] ?? 9)).map(k => `
       <div class="result-row is-${esc(k.status)}">
         <div class="head">${icon({ passed: 'check', failed: 'cross', blocked: 'alert', flaky: 'alert' }[k.status] ?? 'info')}<span class="id">${esc(short(k.id))}</span>${k.manual ? `${statePill(k.manual.result)}<span class="pill">by hand</span>` : `<span class="pill ${CASE_CLS[k.status] ?? ''}">${esc(k.status === 'not-automated' ? 'manual' : k.status)}</span>`}${k.uncertain ? '<span class="pill warn">uncertain</span>' : ''}</div>
@@ -703,7 +708,8 @@ const sideReport = (el) => {
 
     ${r.notes.length ? `<details class="notes" data-where="Notes (not posted)"><summary>Notes for you (not posted)</summary><div class="md">${markdown(r.notes.join('\n\n'))}</div></details>` : ''}
 
-    ${!posted ? `<div class="approve-bar">
+    ${!posted && story.manualOpen ? `<div class="approve-bar"><div class="alert alert-warn">${icon('alert')}<div><b>${plural(story.manualOpen, 'manual case')} without a result.</b> Every case needs a result before the sheet and Jira are updated. Record ${story.manualOpen > 1 ? 'them' : 'it'} in the test plan, then redraft.</div></div></div>` : ''}
+    ${!posted && !story.manualOpen ? `<div class="approve-bar">
       ${cells.some(c => c.needs) ? '<p class="small muted">A cell that already holds a value keeps it unless you allow overwriting it above.</p>' : ''}
       ${feedbackList()}
       <div class="buttons"><button class="primary" id="approve" ${busy ? 'disabled' : ''}>${icon('send')} Approve & post</button><button id="redraft" ${busy ? 'disabled' : ''}>${icon('draft')} ${fb.length ? `Redraft with ${plural(fb.length, 'comment')}` : 'Redraft'}</button></div>

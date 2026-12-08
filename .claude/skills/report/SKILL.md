@@ -76,6 +76,12 @@ anything:
 
 If `results.json` is missing, say so and stop.
 
+When `context.md` requires every case to have a result before reporting,
+check that first: a case of `cases.json` that is missing from
+`results.json`, or is still `not-automated` or `skipped` without a
+`manual` result, blocks the whole story. Draft nothing for it, neither
+Jira nor the sheet, and name the cases that still need a result.
+
 - **For Jira**: only cases with `classification: "app-defect"`. Never
   report `test-defect`, `environment`, `passed`, `skipped`, or
   `not-automated` cases to Jira. With no app defects, Jira gets nothing,
