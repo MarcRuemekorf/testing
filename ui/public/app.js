@@ -314,7 +314,8 @@ const jiraFlag = (key) => overview.jira?.flags?.find(m => m.key === key) ?? null
 const GROUPS = [
   { id: 'act', title: 'Needs you', match: s => s.next.action && s.stage !== 'collected' },
   // Every case needs a result first (context.md): open manual cases keep a ticket out of here.
-  { id: 'move', title: 'Move in Jira', match: s => Boolean(jiraMove(s.key)) && !s.counts?.manualOpen },
+  // ...and a story with a step left (such as a new draft) isn't ready to move: the sheet will change.
+  { id: 'move', title: 'Move in Jira', match: s => Boolean(jiraMove(s.key)) && !s.counts?.manualOpen && !s.next?.action },
   { id: 'prepare', title: 'To prepare', match: s => s.stage === 'collected' },
   { id: 'stuck', title: 'Manual tests', match: s => !s.next.action && ['prepared', 'tested'].includes(s.stage) },
   { id: 'done', title: 'Reported', match: s => s.stage === 'reported' },
@@ -340,7 +341,7 @@ const filterCount = () => Object.values(activeFilters).reduce((n, v) => n + (v?.
 const passesFilters = (s) => Object.entries(activeFilters).every(([k, vals]) => !vals?.length || vals.includes(FILTERS[k].of(s)));
 
 const itemFoot = (s) => {
-  const move = s.counts?.manualOpen ? null : jiraMove(s.key);
+  const move = s.counts?.manualOpen || s.next?.action ? null : jiraMove(s.key);
   if (move) return `<span class="move-to">${icon('send')} Move to ${esc(move.moveTo)}</span>${move.testDate ? `<span>tested ${esc(move.testDate)}</span>` : ''}`;
   const c = s.counts;
   const manual = c?.manual && ['prepared', 'tested'].includes(s.stage) && !s.next.action
@@ -883,6 +884,14 @@ const parseReport = (md) => {
   jira.sort((a, b) => (a.kind === 'bug' ? 0 : 1) - (b.kind === 'bug' ? 0 : 1));
   return { jira, sheet, posted, notes, applied, questions };
 };
+// A change that replaces a value: not an empty cell, a placeholder state, or a note added below the old text.
+const PLACEHOLDER = /^\(?(empty|leeg)?\)?$|^(not started|in progress)$/i;
+const overwrites = (from, to) => to !== null && !PLACEHOLDER.test((from ?? '').trim()) && !String(to).replace(/<br>/gi, '\n').startsWith(String(from).trim());
+// A note added below the existing text: what's added, or null when the change is something else.
+const appended = (from, to) => {
+  const f = String(from ?? '').trim(), t = String(to ?? '').replace(/<br\s*\/?>/gi, '\n');
+  return f && !PLACEHOLDER.test(f) && t.startsWith(f) && t.length > f.length ? t.slice(f.length).trim() : null;
+};
 const COLUMN = { 'Tester': 'I', 'Test result': 'J', 'Test date': 'K', 'Comment / bug key': 'L' };
 const parseSheet = (body) => {
   const lines = body.split('\n');
@@ -895,10 +904,10 @@ const parseSheet = (body) => {
     const c = split(lines[i]);
     rows.push({ tab: c[0], row: c[1], cells: head.slice(2).map((h, j) => {
       const raw = c[j + 2] ?? '';
-      const needs = /needs permission/i.test(raw);
-      const clean = raw.replace(/\(needs permission\)/i, '').trim();
+      // Whatever the draft calls it, permission is only given here, at approval.
+      const clean = raw.replace(/\((?:needs |no )?permission[^)]*\)/gi, '').trim();
       const [from, to] = clean.includes('→') ? clean.split(/\s*→\s*/, 2) : [clean, null];
-      return { column: h, cell: COLUMN[h] ? `${COLUMN[h]}${c[1]}` : null, from, to, needs };
+      return { column: h, cell: COLUMN[h] ? `${COLUMN[h]}${c[1]}` : null, from, to, needs: overwrites(from, to) || /needs permission/i.test(raw) };
     }) });
   }
   return { rows, rest: [...lines.slice(0, at), ...lines.slice(i)].join('\n').trim() };
@@ -953,6 +962,8 @@ const sideReport = (el) => {
               <span class="cell-col">${esc(c.column)}</span>
               <span class="cell-val">${c.to === null
                 ? `<span class="muted">${esc(c.from || 'empty')} · stays</span>`
+                : appended(c.from, c.to)
+                ? `<span class="muted">${esc(c.from)}</span><span class="added">${icon('check')}<span>Adds a line: <b>${esc(appended(c.from, c.to))}</b></span></span>`
                 : `${c.from && !/^\(?empty\)?$/i.test(c.from) ? `<s>${esc(c.from)}</s> ${icon('back', 'flip')} ` : ''}<b>${esc(c.to)}</b>`}
                 ${c.needs && !posted ? `<label class="perm"><input type="checkbox" value="${esc(c.cell)}"> Allow overwriting ${esc(c.cell)}</label>` : ''}</span>
             </div>`).join('')}</div>

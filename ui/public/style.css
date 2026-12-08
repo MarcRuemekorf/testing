@@ -461,3 +461,4 @@ button.primary.danger:hover { background: #d92d20; filter: brightness(1.08); }
 .question .chip.on { background: var(--accent-soft); color: var(--accent); }
 .question .q-text { margin: 8px 0 0 18px; width: calc(100% - 18px); }
 .pane-side .question .chip { background: var(--hover); }
+.cell-val .added { display: flex; gap: 6px; align-items: flex-start; margin-top: 4px; } .cell-val .added .icon { color: var(--ok); margin-top: 2px; }
