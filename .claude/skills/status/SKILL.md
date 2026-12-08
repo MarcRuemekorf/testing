@@ -61,7 +61,9 @@ result in the sheet, for the sheet-vs-Jira check only (step 6).
      `report.md` with drafts but no "Posted" section means a report was
      drafted but not confirmed.
 4. **Open questions.** Gather `openQuestions` from every `cases.json` of
-   the stories shown. A question that appears in several stories, word for
+   the stories shown. A question is an object (see
+   `.claude/skills/refine/question-format.md`): show its `question` line;
+   an older one is a plain string. A question that appears in several stories, word for
    word, is shown once with the stories it applies to. List `decisions`
    (question → answer) separately, grouped the same way. Files from before
    `decisions` existed keep decisions in `openQuestions` (such as

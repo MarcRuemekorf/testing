@@ -73,7 +73,12 @@ server: it never writes to Jira or the sheet.
      earlier `results.json` as out of date. When only the question moved,
      leave `preparedAt` alone.
    - A new question that comes up along the way goes to the end of the
-     list, and into `openQuestions`.
+     list, and into `openQuestions`, in the format of `question-format.md`
+     next to this file. Questions are objects in that format; older ones can
+     be plain strings. When you touch a story's `openQuestions`, convert its
+     remaining plain-string questions to the format too, keeping their
+     meaning.
+   - In `decisions`, `question` is the one-line question.
 5. **Wrap up.** Per story: decisions recorded, cases changed, questions still
    open. Then the next command: `/test` when nothing left open blocks it,
    otherwise name what still has to be answered first. When answers changed

@@ -266,6 +266,12 @@ invent a convention.
 Add the sheet draft to `report.md` as a table: tab, row, case id, and one
 column per field (`old → new` where a cell changes).
 
+Questions the tester has to answer before posting go in `report.md` under
+`## Open questions`, as a JSON array in the format of
+`.claude/skills/refine/question-format.md` (one-line question, at most 5
+lines of context, an answer type that fits). Leave the section out when
+there are none.
+
 ## 5. Confirm, then write
 
 Show the user the routing decisions (finding → comment or Bug, and why),

@@ -244,7 +244,7 @@ const ACTIONS = {
   test: (key) => ({
     title: `Run tests for ${key}`,
     prompt: `/test ${key}`,
-    system: `${HEADLESS} Never post to Jira and never write to the sheet in this run. You may use the e2e MCP tools to look at the app live while writing the tests. When you stop on questions, add each one that isn't in openQuestions of test-cases/${key}/cases.json yet to that list, worded so the tester can answer it in the UI on its own: the tester answers them there, not in your final message.`,
+    system: `${HEADLESS} Never post to Jira and never write to the sheet in this run. You may use the e2e MCP tools to look at the app live while writing the tests. When you stop on questions, add each one that isn't in openQuestions of test-cases/${key}/cases.json yet to that list, in the format of .claude/skills/refine/question-format.md: the tester answers them in the UI, not in your final message.`,
     // The e2e MCP server drives the app live while the tests are written (the e2e skill's workflow).
     allowed: [...READ_TOOLS, 'mcp__e2e'], disallowed: WRITE_TOOLS,
   }),
@@ -253,7 +253,7 @@ const ACTIONS = {
     return {
       title: feedback.length ? `Redraft the report for ${key} (${feedback.length} comment${feedback.length > 1 ? 's' : ''})` : `Draft the report for ${key}`,
       prompt: `/report ${key}`,
-      system: `${HEADLESS} Draft only: do steps 0 to 4b, write test-cases/${key}/report.md, and stop before section 5. The write tools are disabled in this run; the tester reviews the draft in the UI. Put every question the tester must answer before posting in report.md, in a section "## Open questions", numbered, one question per item; leave the section out when there are none. End with a short summary of the drafts, the routing, and every sheet cell marked "needs permission".${feedback.length ? `
+      system: `${HEADLESS} Draft only: do steps 0 to 4b, write test-cases/${key}/report.md, and stop before section 5. The write tools are disabled in this run; the tester reviews the draft in the UI. Put every question the tester must answer before posting in report.md under "## Open questions", as a JSON array in the format of .claude/skills/refine/question-format.md (one-line question, at most 5 lines of context, an answer type that fits); leave the section out when there are none. End with a short summary of the drafts, the routing, and every sheet cell marked "needs permission".${feedback.length ? `
 
 The tester reviewed the current draft in test-cases/${key}/report.md and left the feedback below, each point with the part of the draft it is about ("where") and the text they selected ("quote"). Redraft: apply every point, and keep the rest of the draft as it is unless a point requires changing it. Points whose "where" is "Open question" are the tester's answers to the question in "quote": use them in the draft, and leave answered questions out of "## Open questions". The rules in test-cases/context.md still apply: when a point conflicts with one, keep the rule and say so. End report.md with a section "## Feedback applied" that lists each point and what you changed for it (or why you didn't).
 
@@ -277,7 +277,7 @@ const NO_CONNECTORS = ['mcp__atlassian-capi-soft', 'mcp__claude_ai_Google_Sheets
 ACTIONS.prepare = (keys) => ({
   title: keys.length === 1 ? `Prepare ${keys[0]}` : `Prepare ${keys.length} stories`,
   prompt: `/prepare ${keys.join(' ')}`,
-  system: `${HEADLESS} Prepare without the review step: write cases.json for each story right away, one story at a time. Anything you would normally ask the tester to confirm (priority mapping, ambiguous criteria, missing test data, choices between readings) goes into that story's openQuestions, worded so /refine can settle it later; do not guess past it. Use only the files in test-cases/: no Jira, no sheet.`,
+  system: `${HEADLESS} Prepare without the review step: write cases.json for each story right away, one story at a time. Anything you would normally ask the tester to confirm (priority mapping, ambiguous criteria, missing test data, choices between readings) goes into that story's openQuestions, in the format of .claude/skills/refine/question-format.md; do not guess past it. Use only the files in test-cases/: no Jira, no sheet.`,
   allowed: PREPARE_TOOLS, disallowed: NO_CONNECTORS,
 });
 
@@ -336,7 +336,7 @@ ACTIONS.refine = (key, body) => {
   return {
     title: `Apply ${answers.length} answer${answers.length === 1 ? '' : 's'} to ${key}`,
     prompt: `/refine ${key}`,
-    system: `${HEADLESS} The tester answered open questions of test-cases/${key}/cases.json in the testing UI; the answers are below (JSON), each with the question as it stands in openQuestions. Apply each answer the way the refine skill does: change the affected cases, move the question from openQuestions to decisions (question, answer, decidedAt, cases), and keep the rest of the plan as it is. Don't ask anything and don't go through the other questions: questions without an answer stay open as they are. If an answer leaves the question unsettled, keep it open and add the follow-up question to openQuestions, worded so the tester can answer it in the UI. Only edit cases.json. End with one line per question: what changed.
+    system: `${HEADLESS} The tester answered open questions of test-cases/${key}/cases.json in the testing UI; the answers are below (JSON), each with the question as it stands in openQuestions. Apply each answer the way the refine skill does: change the affected cases, move the question from openQuestions to decisions (question, answer, decidedAt, cases), and keep the rest of the plan as it is. Don't ask anything and don't go through the other questions: questions without an answer stay open as they are. If an answer leaves the question unsettled, keep it open and add the follow-up question to openQuestions. Questions you add, and the remaining plain-string ones, follow .claude/skills/refine/question-format.md. Only edit cases.json. End with one line per question: what changed.
 
 Answers (JSON): ${JSON.stringify(answers)}`,
     allowed: PREPARE_TOOLS, disallowed: NO_CONNECTORS,

@@ -447,3 +447,17 @@ button.primary.danger:hover { background: #d92d20; filter: brightness(1.08); }
 .alert-dot.busy { background: #f0a020; }
 @media (prefers-reduced-motion: no-preference) { .alert-dot.busy { animation: pulse 1.4s ease-in-out infinite; } }
 @keyframes pulse { 50% { opacity: .35; } }
+
+/* Questions for the tester: one line, context behind an expand, an answer that fits */
+.q-line { display: flex; gap: 6px; font-size: 14px; font-weight: 600; line-height: 1.45; }
+.q-n { flex: none; color: var(--muted); font-variant-numeric: tabular-nums; }
+.q-context { margin: 6px 0 0 18px; font-size: 13px; }
+.q-context summary { cursor: pointer; color: var(--accent); font-size: 12.5px; font-weight: 500; width: max-content; }
+.q-ctx { margin-top: 6px; color: var(--muted); }
+.q-ctx p { margin: 0 0 4px; }
+.q-chips { margin: 10px 0 0 18px; }
+.question .chip { background: var(--paper); }
+.question .chip:hover { background: var(--hover); }
+.question .chip.on { background: var(--accent-soft); color: var(--accent); }
+.question .q-text { margin: 8px 0 0 18px; width: calc(100% - 18px); }
+.pane-side .question .chip { background: var(--hover); }

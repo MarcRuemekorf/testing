@@ -61,6 +61,10 @@ QA wants it checked. Both feed the plan.
 5. **Flag problems instead of resolving them silently**, in `openQuestions`:
    ambiguous ACs, sheet cases that contradict an AC, missing test data or
    credentials, and expected results that can't be checked objectively.
+   Write each one in the question format of
+   `.claude/skills/refine/question-format.md`: a one-line question, at most
+   5 lines of context, and an answer type that fits (yes/no, a choice of
+   options, or free text), with your recommendation when you have one.
    Choices the user settles during review (such as the priority mapping) go
    to `decisions` instead, in the format `/refine` describes.
 6. **Show the plan before saving.** Print a table: id, title, ACs,

@@ -595,7 +595,66 @@ const renderDetail = () => {
 };
 
 // The plan's open questions (from prepare or a test run), answered here and applied by /refine.
+// The key of a question: its text as it stands in the file (the one line for a structured question).
 const qText = (q) => typeof q === 'string' ? q : q?.question ?? q?.text ?? JSON.stringify(q);
+
+// A question for the tester (.claude/skills/refine/question-format.md): one line, context behind an
+// expand, and an answer control that fits it. Older questions are paragraphs: the sentence with the
+// question mark becomes the question, the rest the context.
+const normQ = (q) => {
+  if (q && typeof q === 'object' && q.question) return { question: q.question, context: q.context ?? '', answer: q.answer ?? { type: 'text' } };
+  const t = qText(q).trim();
+  const sentences = t.split(/(?<=[.?!])\s+(?=[A-Z0-9"'(*])/);
+  const at = sentences.findIndex(x => x.includes('?'));
+  if (t.length <= 160 || at < 0) return { question: t, context: '', answer: { type: 'text' } };
+  // A short question ("Can the developer confirm it?") keeps the sentence it refers to.
+  const from = sentences[at].length < 80 && at > 0 ? at - 1 : at;
+  return { question: sentences.slice(from, at + 1).join(' '), context: sentences.filter((_, j) => j < from || j > at).join(' '), answer: { type: 'text' } };
+};
+const answerOptions = (a) => a.type === 'yesno' ? (a.options?.length === 2 ? a.options : ['Yes', 'No']) : a.type === 'choice' ? (a.options ?? []) : [];
+const otherOpen = new Set(); // questions whose "Other…" field is open while still empty
+const questionCard = (q, i, value = '', disabled = false) => {
+  const { question, context, answer: a } = normQ(q);
+  const key = qText(q), opts = answerOptions(a);
+  const other = opts.length && (a.other || a.type === 'choice') && (otherOpen.has(key) || (value && !opts.includes(value)));
+  const dis = disabled ? 'disabled' : '';
+  return `
+    <div class="question" data-qi="${i}">
+      <div class="q-line"><span class="q-n">${i + 1}.</span><span>${inline(question)}</span></div>
+      ${context ? `<details class="q-context"><summary>More context</summary><div class="q-ctx">${context.split('\n').slice(0, 5).map(l => `<p>${inline(l)}</p>`).join('')}</div></details>` : ''}
+      ${opts.length ? `<div class="chips q-chips" role="group" aria-label="Answer to question ${i + 1}">
+        ${opts.map(o => `<button type="button" class="chip${value === o ? ' on' : ''}" aria-pressed="${value === o}" data-opt="${esc(o)}" ${dis}>${value === o ? icon('check') : ''}${esc(o)}${a.recommended === o ? '<span class="chip-n">recommended</span>' : ''}</button>`).join('')}
+        ${a.other || a.type === 'choice' ? `<button type="button" class="chip${other ? ' on' : ''}" aria-pressed="${Boolean(other)}" data-opt-other ${dis}>${other ? icon('check') : ''}Other…</button>` : ''}
+      </div>` : ''}
+      ${!opts.length || other ? `<textarea class="answer q-text" rows="${opts.length ? 1 : 2}" aria-label="${opts.length ? 'Your other answer' : 'Your answer'} to question ${i + 1}" placeholder="${esc(a.placeholder ?? (opts.length ? 'Your answer' : 'Your answer'))}" ${dis}>${esc(!opts.length || other ? value : '')}</textarea>` : ''}
+    </div>`;
+};
+// Wires the cards inside root: answers are stored by question key through get/set.
+const bindQuestions = (root, questions, get, set, onChange, disabled = false) => {
+  root.querySelectorAll('.question[data-qi]').forEach(function wire(card) {
+    const i = Number(card.dataset.qi), q = questions[i], key = qText(q);
+    const redraw = (focusText) => {
+      card.outerHTML = questionCard(q, i, get()[key] ?? '', disabled);
+      const fresh = root.querySelector(`.question[data-qi="${i}"]`);
+      wire(fresh);
+      if (focusText) fresh.querySelector('.q-text')?.focus();
+    };
+    const store = (v) => { const all = get(); all[key] = v; set(all); onChange(); };
+    card.querySelectorAll('[data-opt]').forEach(b => b.onclick = () => {
+      otherOpen.delete(key);
+      store(get()[key] === b.dataset.opt ? '' : b.dataset.opt); redraw();
+    });
+    const otherBtn = card.querySelector('[data-opt-other]');
+    if (otherBtn) otherBtn.onclick = () => {
+      const opts = answerOptions(normQ(q).answer), v = get()[key] ?? '';
+      const isOpen = otherOpen.has(key) || (v && !opts.includes(v));
+      if (isOpen) { otherOpen.delete(key); if (!opts.includes(v)) store(''); redraw(); }
+      else { otherOpen.add(key); if (opts.includes(v)) store(''); redraw(true); }
+    };
+    const text = card.querySelector('.q-text');
+    if (text) text.oninput = () => store(text.value);
+  });
+};
 const planKey = () => `plan-answers:${story.key}`;
 const getPlanAnswers = () => { try { return JSON.parse(localStorage.getItem(planKey())) ?? {}; } catch { return {}; } };
 const setPlanAnswers = (all) => { try { Object.values(all).some(v => v?.trim()) ? localStorage.setItem(planKey(), JSON.stringify(all)) : localStorage.removeItem(planKey()); } catch { /* storage unavailable */ } };
@@ -604,21 +663,17 @@ const planQuestions = (questions, running) => {
   const n = questions.filter(q => answers[qText(q)]?.trim()).length;
   return `
     <p class="small muted">Answer what you can. Applying updates the test plan and records each answer under Decisions; questions you leave empty stay open. Nothing goes to Jira or the sheet.</p>
-    ${questions.map((q, i) => `
-      <div class="question">
-        <div class="md">${markdown(`**${i + 1}.** ${qText(q)}`)}</div>
-        <textarea class="answer plan-answer" rows="2" data-q="${i}" aria-label="Your answer to question ${i + 1}" placeholder="Your answer" ${running ? 'disabled' : ''}>${esc(answers[qText(q)] ?? '')}</textarea>
-      </div>`).join('')}
+    <div class="plan-questions">${questions.map((q, i) => questionCard(q, i, answers[qText(q)] ?? '', running)).join('')}</div>
     <div class="actions"><button class="primary" id="apply-answers" ${running || !n ? 'disabled' : ''}>${icon('check')} <span id="apply-label">${n ? `Apply ${plural(n, 'answer')}` : 'Apply answers'}</span></button></div>`;
 };
 const bindPlanQuestions = () => {
   const questions = story.cases?.openQuestions ?? [];
-  detailEl.querySelectorAll('.plan-answer').forEach(a => a.oninput = () => {
-    const all = getPlanAnswers(); all[qText(questions[Number(a.dataset.q)])] = a.value; setPlanAnswers(all);
-    const n = questions.filter(q => all[qText(q)]?.trim()).length;
+  const box = detailEl.querySelector('.plan-questions');
+  if (box) bindQuestions(box, questions, getPlanAnswers, setPlanAnswers, () => {
+    const all = getPlanAnswers(), n = questions.filter(q => all[qText(q)]?.trim()).length;
     $('apply-label').textContent = n ? `Apply ${plural(n, 'answer')}` : 'Apply answers';
     $('apply-answers').disabled = !n;
-  });
+  }, isRunning(story.key));
   const apply = $('apply-answers');
   if (apply) apply.onclick = async () => {
     const all = getPlanAnswers();
@@ -806,7 +861,12 @@ const parseReport = (md) => {
   for (const part of parts) {
     const nl = part.indexOf('\n');
     const head = (nl < 0 ? part : part.slice(0, nl)).trim(), body = nl < 0 ? '' : part.slice(nl + 1).trim();
-    if (/^(Open )?questions\b/i.test(head)) { questions = listItems(body); if (!questions.length && body) questions = [body]; continue; }
+    if (/^(Open )?questions\b/i.test(head)) {
+      const json = body.match(/```(?:json)?\s*([\s\S]*?)```/)?.[1];
+      try { questions = json ? JSON.parse(json) : []; } catch { questions = []; }
+      if (!Array.isArray(questions) || !questions.length) { questions = listItems(body); if (!questions.length && body) questions = [body]; }
+      continue;
+    }
     if (/^Jira\b/.test(head)) {
       const kind = /\bbug\b/i.test(head) ? 'bug' : /comment/i.test(head) ? 'comment' : 'other';
       const meta = head.replace(/^Jira:?\s*/, '').replace(/^(new )?bug,?\s*/i, '').replace(/^comment\s*/i, '');
@@ -859,7 +919,7 @@ const sideReport = (el) => {
   const summary = [jiraWhat && `${jiraWhat} to Jira`, cells.length && `${plural(cells.length, 'cell')} in the sheet`].filter(Boolean).join(', and writes ');
   const KIND = { bug: ['bug', 'New Bug'], comment: ['comment', 'Comment'], other: ['ticket', 'Jira'] };
   const answers = getAnswers();
-  const answered = r.questions.filter(q => answers[q]?.trim()).length;
+  const answered = r.questions.filter(q => answers[qText(q)]?.trim()).length;
   const open = r.questions.length;
   el.innerHTML = `
     ${postOutcome(posted)}
@@ -871,11 +931,7 @@ const sideReport = (el) => {
 
     ${open && !posted ? `<section class="questions">
       <h3 class="post-group">Answer before posting</h3>
-      ${r.questions.map((q, i) => `
-        <div class="question">
-          <div class="md">${markdown(`**${i + 1}.** ${q}`)}</div>
-          <textarea class="answer" rows="2" data-q="${i}" aria-label="Your answer to question ${i + 1}" placeholder="Your answer">${esc(answers[q] ?? '')}</textarea>
-        </div>`).join('')}
+      <div class="report-questions">${r.questions.map((q, i) => questionCard(q, i, answers[qText(q)] ?? '')).join('')}</div>
     </section>` : ''}
 
     ${r.applied && !posted ? `<details class="applied" open><summary>${icon('check')} Your feedback, applied</summary><div class="md">${markdown(r.applied)}</div></details>` : ''}
@@ -930,15 +986,16 @@ const sideReport = (el) => {
       ok: 'Post now', okIcon: 'send',
     }).then(yes => yes && runAction('report-post', { permittedCells }));
   };
-  el.querySelectorAll('.answer').forEach(a => a.oninput = () => {
-    const all = getAnswers(); all[r.questions[Number(a.dataset.q)]] = a.value; setAnswers(all);
-    $('redraft-label').textContent = redraftLabel(r.questions.filter(q => all[q]?.trim()).length, getFeedback().length);
+  const rq = el.querySelector('.report-questions');
+  if (rq) bindQuestions(rq, r.questions, getAnswers, setAnswers, () => {
+    const all = getAnswers();
+    $('redraft-label').textContent = redraftLabel(r.questions.filter(q => all[qText(q)]?.trim()).length, getFeedback().length);
   });
   const redraft = $('redraft');
   if (redraft) redraft.onclick = async () => {
     const all = getAnswers();
     const feedback = [
-      ...r.questions.filter(q => all[q]?.trim()).map(q => ({ where: 'Open question', quote: q, comment: all[q].trim() })),
+      ...r.questions.filter(q => all[qText(q)]?.trim()).map(q => ({ where: 'Open question', quote: qText(q), comment: all[qText(q)].trim() })),
       ...getFeedback(),
     ];
     await runAction('report-draft', { feedback });

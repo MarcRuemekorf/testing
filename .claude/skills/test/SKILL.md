@@ -30,6 +30,8 @@ Jira cases.
 
 1. Read `test-cases/<KEY>/cases.json`. Follow its `decisions`. If its
    `openQuestions` affect a case, raise them first (or suggest `/refine`).
+   A new question you stop on goes into `openQuestions` too, in the format
+   of `.claude/skills/refine/question-format.md`.
    Don't guess past them.
 2. Check the environment and **stop and tell the user** if something is
    missing. These are setup problems, not test results:
