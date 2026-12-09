@@ -820,28 +820,42 @@ const nextCard = () => {
     <input class="skip-reason" id="skip-reason" maxlength="500" placeholder="For example: tested and recorded under MAK-123">
     <div class="small" style="margin:-4px 0 10px">Nothing is posted to Jira or written to the sheet. The reason is kept in report.md.</div>
     <div class="buttons"><button class="primary" data-skip="confirm">${icon('check')} Skip report</button><button data-skip="cancel">Cancel</button></div></div>`;
-  if (story.stage === 'skipped') return `<div class="next-card finish"><div class="label">Done</div><div class="what">${icon('check')} Report skipped</div>
-    <div class="small" style="margin:-4px 0 10px">${esc(story.report?.skipReason ?? '')}</div>
-    <div class="buttons"><button data-skip="undo">${icon('back')} Undo skip</button></div></div>`;
+  if (story.stage === 'skipped') {
+    // Skipping the report still leaves the ticket to move: to the lane its result decides, or, with no
+    // result at all, to the lane the tester picks. A result without a lane (Not testable) has no move.
+    const state = r?.row?.sheetState;
+    const lanes = state ? [MOVE_TO[state]].filter(Boolean) : ['Next version', 'More Work Required'];
+    const undoSkip = `<button data-skip="undo">${icon('back')} Undo skip</button>`;
+    const reason = `<div class="small" style="margin:-4px 0 10px">Report skipped: ${esc(story.report?.skipReason ?? '')}</div>`;
+    return moveCard(lanes, { label: 'Report skipped', note: reason, extra: undoSkip }) || `<div class="next-card finish"><div class="label">Done</div><div class="what">${icon('check')} Report skipped</div>
+      <div class="small" style="margin:-4px 0 10px">${esc(story.report?.skipReason ?? '')}</div>
+      <div class="buttons">${undoSkip}</div></div>`;
+  }
   if (a === 'prepare') return `<div class="next-card"><div class="label">Next step</div><div class="what">Prepare the test plan</div><div class="small" style="margin:-4px 0 12px">Runs <code>/prepare ${esc(story.key)}</code>. Questions it can't settle land under Open questions.</div><div class="buttons"><button class="primary" data-action="prepare">${icon('prepare')} Prepare test plan</button></div></div>`;
   if (a === 'report-draft') return `<div class="next-card"><div class="label">Next step</div><div class="what">Draft the report for Jira and the sheet</div><div class="small muted" style="margin:-4px 0 10px">Runs <code>/report ${esc(story.key)}</code> as a draft: nothing is posted.</div><div class="buttons"><button class="primary" data-action="report-draft">${icon('draft')} Draft report</button>${skipButton}</div></div>`;
   if (a === 'report-post') return `<div class="next-card"><div class="label">Next step</div><div class="what">Review the draft, then approve to post it</div><div class="buttons"><button class="primary" data-tab="report">${icon('review')} Review report</button>${skipButton}</div></div>`;
   // Running the tests is the middle pane's main button; no card repeats it.
   if (a === 'test') return '';
-  if (story.stage === 'reported' && r?.row?.sheetState) {
-    const lane = MOVE_TO[r.row.sheetState];
-    if (!lane || !jiraUrl(story.key)) return '';
-    const moved = movedBy(story.key);
-    if (moved) return `<div class="next-card finish"><div class="label">Done</div><div class="what">${icon('check')} Moved to <b>${esc(moved.lane)}</b></div>
-      <div class="small muted" style="margin:-4px 0 10px">By you, ${esc(fmt(moved.at))}. The next Jira check confirms it.</div>
-      <div class="buttons"><button data-moved="undo">${icon('back')} Undo</button></div></div>`;
-    // Already in that lane according to the last check: nothing left to do.
-    if (jiraStatus(story.key) === lane) return '';
-    return `<div class="next-card finish"><div class="label">Last step</div><div class="what">Move the ticket to <b>${esc(lane)}</b> in Jira</div>
-      <div class="small muted" style="margin:-4px 0 10px">By hand: the pipeline never moves tickets.</div>
-      <div class="buttons"><a class="button" href="${esc(jiraUrl(story.key))}" target="_blank" rel="noopener">${icon('external')} Open in Jira</a><button data-moved="${esc(lane)}">${icon('check')} I moved it</button></div></div>`;
-  }
+  if (story.stage === 'reported' && r?.row?.sheetState) return moveCard([MOVE_TO[r.row.sheetState]].filter(Boolean));
   return '';
+};
+
+// The last step once nothing is left to post: the tester moves the ticket in Jira by hand (context.md).
+// One lane when the result decides it, else a button per lane. `note` and `extra` add to the card.
+const moveCard = (lanes, { label = 'Last step', note = '', extra = '' } = {}) => {
+  if (!lanes.length || !jiraUrl(story.key)) return '';
+  const moved = movedBy(story.key);
+  if (moved) return `<div class="next-card finish"><div class="label">Done</div><div class="what">${icon('check')} Moved to <b>${esc(moved.lane)}</b></div>
+    <div class="small muted" style="margin:-4px 0 10px">By you, ${esc(fmt(moved.at))}. The next Jira check confirms it.</div>
+    <div class="buttons"><button data-moved="undo">${icon('back')} Undo</button>${extra}</div></div>`;
+  // Already in that lane according to the last check: nothing left to do.
+  if (lanes.includes(jiraStatus(story.key))) return '';
+  const one = lanes.length === 1;
+  return `<div class="next-card finish"><div class="label">${esc(label)}</div><div class="what">Move the ticket ${one ? `to <b>${esc(lanes[0])}</b> ` : ''}in Jira</div>
+    ${note}<div class="small muted" style="margin:-4px 0 10px">By hand: the pipeline never moves tickets.${one ? '' : ' No result says where to, so pick the lane you moved it to.'}</div>
+    <div class="buttons"><a class="button" href="${esc(jiraUrl(story.key))}" target="_blank" rel="noopener">${icon('external')} Open in Jira</a>${one
+      ? `<button data-moved="${esc(lanes[0])}">${icon('check')} I moved it</button>`
+      : lanes.map(l => `<button data-moved="${esc(l)}">${icon('check')} Moved to ${esc(l)}</button>`).join('')}${extra}</div></div>`;
 };
 
 // Moves the story folder to test-cases/.archive/: out of the inbox, restorable from Settings.
