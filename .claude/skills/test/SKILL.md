@@ -73,6 +73,14 @@ Jira cases.
 
 ## Running
 
+When the user only wants the existing tests run again, and the story's
+tests cover its plan, `npm run rerun <KEY>` does the run and the results
+without you (`scripts/rerun.mjs`). It records passes, flaky tests and
+failures identical to ones judged before, and leaves any other failure in
+`test-cases/<KEY>/.rerun.json` for you to classify below. It says when it
+can't be used (a case without a test, or a plan changed since the tests
+were written); then continue here.
+
 ```bash
 npx e2e run tests/<key>.e2e.ts
 ```

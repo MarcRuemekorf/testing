@@ -6,6 +6,7 @@ import { readFileSync, existsSync, readdirSync, statSync, mkdirSync, writeFileSy
 import { join, extname, dirname } from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { finishResults, planDigest, rerunCheck } from '../scripts/results.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const CASES = join(ROOT, 'test-cases');
@@ -108,6 +109,11 @@ const readStory = (key, full = false) => {
   };
   const testFile = `tests/${key.toLowerCase()}.e2e.ts`;
   s.testFile = existsSync(join(ROOT, testFile)) ? testFile : null;
+  // Whether "Run tests again" can skip Claude (scripts/rerun.mjs), and the new failures of the last
+  // such rerun that still wait for Claude's judgement (until a newer results.json replaces them).
+  s.rerun = rerunCheck(s.cases, s.results, s.testFile ? readText(join(ROOT, testFile)) : null);
+  const pending = readJson(join(dir, '.rerun.json'));
+  s.rerunPending = pending && !(mtime(join(dir, 'results.json')) > mtime(join(dir, '.rerun.json'))) ? pending : null;
   s.stage = stageOf(s);
   s.manualOpen = manualOpen(s);
   s.reportedEarly = Boolean(s.report?.posted) && s.manualOpen > 0;
@@ -174,9 +180,6 @@ const MANUAL = {
   'Blocked': { status: 'blocked', classification: 'environment' },
   'Not testable': { status: 'blocked', classification: 'environment', uncertain: true },
 };
-// context.md: "the worst case result counts, in this order: Failed, Blocked, Not testable, Passed with remarks, Passed."
-const WORST = ['Failed', 'Blocked', 'Not testable', 'Passed with remarks', 'Passed'];
-
 const recordManual = (key, { caseId, result, note }) => {
   const dir = join(CASES, key);
   const plan = readJson(join(dir, 'cases.json'));
@@ -209,18 +212,7 @@ const recordManual = (key, { caseId, result, note }) => {
     Object.assign(rc, { status: 'not-automated', classification: null, uncertain: false, sheetState: null });
   }
 
-  // The ticket's row: the worst result of the cases that have one. "pending" lists the manual cases
-  // still without a result; nothing is recorded while it isn't empty (context.md).
-  const withState = results.cases.filter(c => c.sheetState && !['not-automated', 'skipped'].includes(c.status));
-  const rank = (st) => { const i = WORST.indexOf(st); return i < 0 ? 1.5 : i; };
-  const worst = withState.sort((a, b) => rank(a.sheetState) - rank(b.sheetState))[0];
-  const rowCase = plan.cases.find(c => c.sheetRow);
-  const pending = plan.cases.filter(c => c.automation !== 'e2e' && !results.cases.find(r => r.id === c.id)?.manual).map(c => c.id);
-  results.row = worst && rowCase
-    ? { sheetTab: rowCase.sheetTab, sheetRow: rowCase.sheetRow, sheetState: worst.sheetState, basis: withState.filter(c => c.sheetState === worst.sheetState).map(c => c.id), pending }
-    : null;
-  const count = (st) => results.cases.filter(c => c.status === st).length;
-  results.summary = { passed: count('passed'), failed: count('failed'), flaky: count('flaky'), skipped: count('skipped'), blocked: count('blocked'), notAutomated: count('not-automated') };
+  finishResults(results, plan);
   writeFileSync(join(dir, 'results.json'), JSON.stringify(results, null, 2) + '\n');
   return readStory(key, true);
 };
@@ -241,10 +233,12 @@ const reportFeedback = (body) => (Array.isArray(body?.feedback) ? body.feedback 
   .filter(f => f.comment);
 
 const ACTIONS = {
-  test: (key) => ({
-    title: `Run tests for ${key}`,
+  test: (key, body) => ({
+    title: body?.judge ? `Judge new failures of ${key}` : `Run tests for ${key}`,
     prompt: `/test ${key}`,
-    system: `${HEADLESS} Never post to Jira and never write to the sheet in this run. You may use the e2e MCP tools to look at the app live while writing the tests. When you stop on questions, add each one that isn't in openQuestions of test-cases/${key}/cases.json yet to that list, in the format of .claude/skills/refine/question-format.md: the tester answers them in the UI, not in your final message.`,
+    system: `${HEADLESS} Never post to Jira and never write to the sheet in this run. You may use the e2e MCP tools to look at the app live while writing the tests. When you stop on questions, add each one that isn't in openQuestions of test-cases/${key}/cases.json yet to that list, in the format of .claude/skills/refine/question-format.md: the tester answers them in the UI, not in your final message.${body?.judge ? `
+
+The tests already ran without you (scripts/rerun.mjs): test-cases/${key}/.rerun.json lists the failures it couldn't judge, and .e2e/report.json still holds that run when its run.startedAt equals runAt there. Classify only those failures (read their trace.md); every other case keeps what the run shows, and cases that failed the same way before keep their earlier judgement. Rerun only a test you fix, or the story's file if .e2e/report.json no longer holds that run. Then write results.json as the skill says.` : ''}`,
     // The e2e MCP server drives the app live while the tests are written (the e2e skill's workflow).
     allowed: [...READ_TOOLS, 'mcp__e2e'], disallowed: WRITE_TOOLS,
   }),
@@ -394,6 +388,27 @@ const startQaAccess = () => {
   return runProcess(job, process.execPath, [join(ROOT, 'scripts', 'qa-access.mjs')], false);
 };
 
+// Runs a story's existing tests again without Claude (scripts/rerun.mjs).
+const startRerun = (key) => {
+  mkdirSync(JOBS_DIR, { recursive: true });
+  const id = `${Date.now()}-${key}-rerun`;
+  const job = { id, key, keys: [key], targets: [key], action: 'rerun', title: `Run tests for ${key} (no Claude)`, state: 'running', startedAt: new Date().toISOString(), endedAt: null, result: null, events: [], listeners: new Set(), log: join(JOBS_DIR, `${id}.jsonl`) };
+  jobs.set(id, job);
+  return runProcess(job, process.execPath, [join(ROOT, 'scripts', 'rerun.mjs'), key], false);
+};
+
+// The plan a Claude test run wrote its tests for, so a later rerun can tell when the plan changed.
+const stampPlanDigest = (job) => {
+  for (const key of job.keys) {
+    const path = join(CASES, key, 'results.json');
+    const results = readJson(path);
+    const plan = readJson(join(CASES, key, 'cases.json'));
+    if (!results || !plan || mtime(path) < job.startedAt) continue;
+    results.planDigest = planDigest(plan);
+    writeFileSync(path, JSON.stringify(results, null, 2) + '\n');
+  }
+};
+
 const runProcess = (job, command, args, streamJson) => {
   const child = spawn(command, args, { cwd: ROOT, env: { ...process.env }, stdio: ['ignore', 'pipe', 'pipe'] });
   job.child = child;
@@ -417,6 +432,7 @@ const runProcess = (job, command, args, streamJson) => {
   child.on('close', (code) => {
     job.state = code === 0 ? 'done' : 'failed';
     job.endedAt = new Date().toISOString();
+    if (code === 0 && job.action === 'test') stampPlanDigest(job);
     emit({ type: 'end', state: job.state, code });
     for (const res of job.listeners) res.end();
     job.listeners.clear();
@@ -479,6 +495,12 @@ const server = createServer(async (req, res) => {
         if (/^## (Open )?questions\b[^\n]*\n+\s*\S/im.test(draft.replace(/^## Posted[\s\S]*?(?=^## )/m, ''))) return send(res, 400, { error: `The draft for ${m[1]} still has open questions. Answer them and redraft first.` });
       }
       return send(res, 202, startJob([m[1]], m[2], await readBody(req)));
+    }
+    if ((m = p.match(/^\/api\/stories\/([A-Z0-9-]+)\/rerun$/)) && req.method === 'POST' && KEY.test(m[1])) {
+      if (busy(m[1])) return send(res, 409, { error: `Already running for ${m[1]}` });
+      const check = readStory(m[1]).rerun;
+      if (!check.ok) return send(res, 400, { error: `${check.reason}: the Run tests button then uses Claude.` });
+      return send(res, 202, startRerun(m[1]));
     }
     if (p === '/api/prepare' && req.method === 'POST') {
       const keys = [...new Set((await readBody(req)).keys ?? [])].filter(k => KEY.test(k) && existsSync(join(CASES, k, 'source.md')));

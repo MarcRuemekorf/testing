@@ -285,6 +285,8 @@ dl.case-detail dd { margin: 0; overflow-wrap: anywhere; }
 .alert-warn { background: var(--warn-soft); }
 .alert-warn > .icon { color: var(--warn); }
 .alert-sub { margin-top: 8px; color: var(--muted); }
+.alert ul { margin: 6px 0; padding-left: 18px; }
+.alert .buttons { display: flex; gap: 8px; margin-top: 10px; }
 .back { display: none; }
 
 @media (prefers-reduced-motion: no-preference) {

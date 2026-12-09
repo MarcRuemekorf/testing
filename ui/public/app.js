@@ -549,16 +549,23 @@ const renderDetail = () => {
       ${jiraLine()}
       <div class="actions">
         ${!c ? `<button class="primary" data-action="prepare" ${running ? 'disabled' : ''}>${icon('prepare')} Prepare test plan</button>` : ''}
-        ${canRun ? `<button class="primary" data-action="test" ${running || !qaOk ? 'disabled' : ''}>${icon(story.results ? 'refresh' : 'play')} ${story.results ? 'Run tests again' : 'Run tests'}</button>` : ''}
+        ${canRun && story.rerun?.ok ? `<button class="primary" data-action="rerun" ${running || !qaOk ? 'disabled' : ''} title="Runs the existing tests without Claude">${icon('refresh')} Run tests again</button>`
+        : canRun ? `<button class="primary" data-action="test" ${running || !qaOk ? 'disabled' : ''}>${icon(story.results ? 'refresh' : 'play')} ${story.results ? 'Run tests again' : 'Run tests'}</button>` : ''}
         ${c ? `<button data-action="prepare" ${running ? 'disabled' : ''} title="Rewrites the plan from source.md; case ids and decisions are kept">${icon('prepare')} Prepare again</button>` : ''}
         ${running ? '<span class="pill accent">Running…</span>' : ''}
         <span class="hint">${!c ? 'Writes the test plan from the story. Questions it can\'t settle land under Open questions.'
           : !e2e ? 'Every case is manual: test them by hand and record each result in the test plan below.'
           : !qaOk ? 'Renew QA access first, in Settings (bottom left).'
           : c.openQuestions?.length ? `${plural(c.openQuestions.length, 'open question')}: answer ${c.openQuestions.length > 1 ? 'them' : 'it'} under Open questions below, so the tests check the right thing.`
-          : `Runs <code>/test ${esc(story.key)}</code> through Claude Code.`}</span>
+          : story.rerun?.ok ? 'Runs the existing tests without Claude. Passes, flaky tests and failures judged before are recorded right away; only a new failure needs Claude.'
+          : `Runs <code>/test ${esc(story.key)}</code> through Claude Code${story.testFile && story.rerun?.reason ? ` (${esc(story.rerun.reason.toLowerCase())})` : ''}.`}</span>
       </div>
     </section>
+
+    ${story.rerunPending ? `<div class="alert alert-warn">${icon('alert')}<div><b>${plural(story.rerunPending.newFailures.length, 'new failure')} to judge.</b> The rerun of ${esc(fmt(story.rerunPending.runAt))} found ${story.rerunPending.newFailures.length > 1 ? 'failures' : 'a failure'} it can't judge on its own, so nothing was recorded yet:
+      <ul>${story.rerunPending.newFailures.map(f => `<li><b>${esc(f.title)}</b>: ${esc(f.before === 'passed' ? 'passed before, fails now' : f.before ? 'fails differently than before' : 'not run before')} (${esc(f.errorCode ?? 'error')}${f.page ? ` on ${esc(f.page)}` : ''})</li>`).join('')}</ul>
+      Claude decides whether the app or the test is wrong.
+      <div class="buttons"><button class="primary" data-action="test-judge" ${running ? 'disabled' : ''}>${icon('play')} Run with Claude</button></div></div></div>` : ''}
 
     ${story.reportedEarly ? `<div class="alert alert-warn">${icon('alert')}<div><b>Reported before every case had a result.</b> ${plural(story.manualOpen, 'manual case')} still ${story.manualOpen > 1 ? 'need' : 'needs'} a result. Record ${story.manualOpen > 1 ? 'them' : 'it'} in the test plan; the story then asks for a new report, which updates the sheet and Jira. Don't move the ticket until then.</div></div>` : ''}
 
@@ -589,7 +596,7 @@ const renderDetail = () => {
     ${c?.openQuestions?.length ? section('Open questions', planQuestions(c.openQuestions, running)) : ''}
     ${c?.decisions?.length ? section('Decisions', `<ul class="plain">${c.decisions.map(d => `<li><b>${esc(d.question)}</b><br>${esc(d.answer)}</li>`).join('')}</ul>`) : ''}
     ${story.sourceText ? `<section class="section"><details><summary>Jira story and sheet row (source.md)</summary><div class="md">${markdown(story.sourceText)}</div></details></section>` : ''}`;
-  detailEl.querySelectorAll('[data-action]').forEach(b => b.onclick = () => runAction(b.dataset.action));
+  detailEl.querySelectorAll('[data-action]').forEach(b => b.onclick = () => b.dataset.action === 'test-judge' ? runAction('test', { judge: true }) : runAction(b.dataset.action));
   detailEl.querySelectorAll('[data-jira-check]').forEach(b => b.onclick = () => { sideTab = 'activity'; checkOne(); });
   detailEl.querySelectorAll('.manual').forEach(bindManual);
   bindPlanQuestions();
