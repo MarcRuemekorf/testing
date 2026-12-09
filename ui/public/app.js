@@ -825,8 +825,9 @@ const renderSide = () => {
   const tabs = [['results', 'Results', false], ['report', 'Report', Boolean(story.report?.draft && !story.report.posted && !story.report.skipped)], ['activity', 'Activity', running]];
   const next = sideTab === 'report' && story.next.action === 'report-post' ? '' : nextCard();
   // Rebuilt on every change: keep the scroll position while the story and tab stay the same.
-  // A rebuild while the tester types the skip reason keeps what they typed.
+  // A rebuild while the tester types the skip reason or an edit keeps what they typed.
   const typedReason = $('skip-reason')?.value ?? '';
+  const typedEdit = $('report-edit') ? { id: $('report-edit').dataset.edit, value: $('report-edit').value } : null;
   const view = `${story.key}/${sideTab}`;
   const scrollTop = sideEl.dataset.view === view ? sideEl.querySelector('.pane-scroll')?.scrollTop ?? 0 : 0;
   sideEl.dataset.view = view;
@@ -840,6 +841,7 @@ const renderSide = () => {
   sideEl.querySelectorAll('[data-skip]').forEach(b => b.onclick = () => skipReport(b.dataset.skip));
   if (skipFor === story.key && $('skip-reason')) { $('skip-reason').value = typedReason; $('skip-reason').focus(); }
   ({ results: sideResults, report: sideReport, activity: sideActivity })[sideTab]($('side-body'));
+  if (typedEdit && $('report-edit')?.dataset.edit === typedEdit.id) $('report-edit').value = typedEdit.value;
   if (sideTab !== 'activity') sideEl.querySelector('.pane-scroll').scrollTop = scrollTop;
 };
 
@@ -907,7 +909,8 @@ const parseReport = (md) => {
       const meta = head.replace(/^Jira:?\s*/, '').replace(/^(new )?bug,?\s*/i, '').replace(/^comment\s*/i, '');
       // A Bug is titled by its summary, which then isn't repeated in the body.
       const summary = kind === 'bug' ? body.match(/^\*\*Summary:\*\*\s*(.+)$/m)?.[1] : null;
-      jira.push({ kind, meta, title: summary ?? null, body: summary ? body.replace(/^\*\*Summary:\*\*.*\n+/m, '') : body });
+      // raw: the section's text exactly as in report.md, which an edit replaces.
+      jira.push({ kind, meta, title: summary ?? null, body: summary ? body.replace(/^\*\*Summary:\*\*.*\n+/m, '') : body, raw: body });
     }
     else if (/^Sheet\b/.test(head)) { sheet = parseSheet(body); if (sheet.rest) notes.push(sheet.rest); }
     else if (/^Posted\b/.test(head)) posted = body;
@@ -936,17 +939,47 @@ const parseSheet = (body) => {
   let i = at + 2; const rows = [];
   for (; i < lines.length && lines[i].startsWith('|'); i++) {
     const c = split(lines[i]);
-    rows.push({ tab: c[0], row: c[1], cells: head.slice(2).map((h, j) => {
+    // line and raw: the row and each cell exactly as in report.md, for the tester's edits.
+    rows.push({ tab: c[0], row: c[1], line: lines[i], cells: head.slice(2).map((h, j) => {
       const raw = c[j + 2] ?? '';
       // Whatever the draft calls it, permission is only given here, at approval.
       const clean = raw.replace(/\((?:needs |no )?permission[^)]*\)/gi, '').trim();
       const [from, to] = clean.includes('→') ? clean.split(/\s*→\s*/, 2) : [clean, null];
-      return { column: h, cell: COLUMN[h] ? `${COLUMN[h]}${c[1]}` : null, from, to, needs: overwrites(from, to) || /needs permission/i.test(raw) };
+      return { column: h, cell: COLUMN[h] ? `${COLUMN[h]}${c[1]}` : null, from, to, raw, needs: overwrites(from, to) || /needs permission/i.test(raw) };
     }) });
   }
   return { rows, rest: [...lines.slice(0, at), ...lines.slice(i)].join('\n').trim() };
 };
 const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+
+let reportEditing = null;
+
+// Saves the open edit into report.md: a Jira post's whole text, or one cell's new value, which goes
+// back into its table row. The server only replaces text that is still in the draft unchanged.
+const saveEdit = async (r, id) => {
+  const value = $('report-edit')?.value ?? '';
+  let old, text;
+  if (id.startsWith('jira-')) {
+    old = r.jira[Number(id.slice(5))].raw;
+    text = value.trim();
+  } else {
+    const [ri, ci] = id.slice(5).split('-').map(Number);
+    const row = r.sheet.rows[ri], c = row.cells[ci];
+    const to = value.trim();
+    if (!to || /[|\n]/.test(to)) { alert('A cell value can\'t be empty or hold a "|"'); return; }
+    const at = c.raw.lastIndexOf(c.to);
+    const cells = row.line.split('|').slice(1, -1).map(x => x.trim());
+    cells[ci + 2] = c.raw.slice(0, at) + to + c.raw.slice(at + c.to.length);
+    old = row.line;
+    text = `| ${cells.join(' | ')} |`;
+  }
+  if (text === old) { reportEditing = null; renderSide(); return; }
+  try {
+    story = { ...story, ...await api(`/api/stories/${story.key}/report-edit`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ old, text }) }) };
+    reportEditing = null;
+    renderSide();
+  } catch (e) { alert(e.message); }
+};
 
 const sideReport = (el) => {
   const text = story.report?.text;
@@ -964,6 +997,9 @@ const sideReport = (el) => {
   const answers = getAnswers();
   const answered = r.questions.filter(q => answers[qText(q)]?.trim()).length;
   const open = r.questions.length;
+  // The tester edits the open draft in place: one Jira post or sheet cell at a time.
+  const editable = !posted && !busy;
+  const editing = editable && reportEditing?.key === story.key ? reportEditing.id : null;
   el.innerHTML = `
     ${postOutcome(posted)}
 
@@ -983,22 +1019,31 @@ const sideReport = (el) => {
     ${r.jira.map((j, n) => `
       <article class="post" data-where="${esc(`Jira ${n + 1}: ${KIND[j.kind][1]}${j.title ? ` (${j.title})` : j.meta ? ` (${j.meta})` : ''}`)}">
         <header class="post-head"><span class="post-icon post-${j.kind}">${icon(KIND[j.kind][0])}</span>
-          <div><div class="post-kind">${n + 1}. ${KIND[j.kind][1]}${j.title && j.meta ? ` · ${esc(j.meta)}` : ''}</div><div class="post-title">${esc(j.title ?? (j.meta ? j.meta[0].toUpperCase() + j.meta.slice(1) : KIND[j.kind][1]))}</div></div></header>
-        <div class="md post-body">${markdown(j.body)}</div>
+          <div><div class="post-kind">${n + 1}. ${KIND[j.kind][1]}${j.title && j.meta ? ` · ${esc(j.meta)}` : ''}</div><div class="post-title">${esc(j.title ?? (j.meta ? j.meta[0].toUpperCase() + j.meta.slice(1) : KIND[j.kind][1]))}</div></div>
+          ${editable && editing !== `jira-${n}` ? `<button class="linkish post-edit" data-edit="jira-${n}">Edit</button>` : ''}</header>
+        ${editing === `jira-${n}`
+          ? `<div class="post-editor"><textarea id="report-edit" data-edit="jira-${n}" rows="${Math.min(24, j.raw.split('\n').length + 2)}">${esc(j.raw)}</textarea>
+            <p class="small muted">Markdown, posted as you leave it${j.kind === 'bug' ? '. The <code>**Summary:**</code> line is the Bug\'s title' : ''}.</p>
+            <div class="buttons"><button class="primary" data-save="jira-${n}">${icon('check')} Save</button><button data-cancel>Cancel</button></div></div>`
+          : `<div class="md post-body">${markdown(j.body)}</div>`}
       </article>`).join('')}
 
     ${r.sheet?.rows.length ? `<h3 class="post-group">${posted ? 'Written to the sheet' : 'To the sheet'}</h3>
-      ${r.sheet.rows.map(row => `
+      ${r.sheet.rows.map((row, ri) => `
         <article class="post" data-where="${esc(`Sheet: ${row.tab} row ${row.row}`)}">
           <header class="post-head"><span class="post-icon">${icon('table')}</span><div><div class="post-kind">${esc(row.tab)}</div><div class="post-title">Row ${esc(row.row)}</div></div></header>
-          <div class="cells">${row.cells.map(c => `
+          <div class="cells">${row.cells.map((c, ci) => `
             <div class="cell-row ${c.to === null ? 'same' : ''}" data-where="${esc(`Sheet row ${row.row}, ${c.column}`)}">
               <span class="cell-col">${esc(c.column)}</span>
-              <span class="cell-val">${c.to === null
+              <span class="cell-val">${editing === `cell-${ri}-${ci}`
+                ? `<input id="report-edit" class="cell-editor" data-edit="cell-${ri}-${ci}" value="${esc(c.to)}">
+                  <span class="buttons"><button class="primary" data-save="cell-${ri}-${ci}">${icon('check')} Save</button><button data-cancel>Cancel</button></span>`
+                : c.to === null
                 ? `<span class="muted">${esc(c.from || 'empty')} · stays</span>`
                 : appended(c.from, c.to)
                 ? `<span class="muted">${esc(c.from)}</span><span class="added">${icon('check')}<span>Adds a line: <b>${esc(appended(c.from, c.to))}</b></span></span>`
                 : `${c.from && !/^\(?empty\)?$/i.test(c.from) ? `<s>${esc(c.from)}</s> ${icon('back', 'flip')} ` : ''}<b>${esc(c.to)}</b>`}
+                ${editable && c.to !== null && editing !== `cell-${ri}-${ci}` ? `<button class="linkish cell-edit" data-edit="cell-${ri}-${ci}">Edit</button>` : ''}
                 ${c.needs && !posted ? `<label class="perm"><input type="checkbox" value="${esc(c.cell)}"> Allow overwriting ${esc(c.cell)}</label>` : ''}</span>
             </div>`).join('')}</div>
         </article>`).join('')}
@@ -1011,7 +1056,8 @@ const sideReport = (el) => {
       ${cells.some(c => c.needs) ? '<p class="small muted">A cell that already holds a value keeps it unless you allow overwriting it above.</p>' : ''}
       ${feedbackList()}
       ${open ? `<p class="small muted">Approve & post is available once no questions are open.</p>` : ''}
-      <div class="buttons"><button class="primary" id="approve" ${busy || open ? 'disabled' : ''}>${icon('send')} Approve & post</button><button id="redraft" ${busy ? 'disabled' : ''}>${icon('draft')} <span id="redraft-label">${redraftLabel(answered, fb.length)}</span></button></div>
+      ${editing ? `<p class="small muted">Save or cancel your edit first.</p>` : ''}
+      <div class="buttons"><button class="primary" id="approve" ${busy || open || editing ? 'disabled' : ''}>${icon('send')} Approve & post</button><button id="redraft" ${busy ? 'disabled' : ''}>${icon('draft')} <span id="redraft-label">${redraftLabel(answered, fb.length)}</span></button></div>
     </div>` : ''}`;
   const approve = $('approve');
   if (approve) approve.onclick = () => {
@@ -1048,6 +1094,18 @@ const sideReport = (el) => {
     if (isRunning(story.key)) { setFeedback([]); setAnswers({}); }
   };
   bindFeedbackList(el);
+  el.querySelectorAll('[data-edit]:not(#report-edit)').forEach(b => b.onclick = () => { reportEditing = { key: story.key, id: b.dataset.edit }; renderSide(); });
+  el.querySelectorAll('[data-cancel]').forEach(b => b.onclick = () => { reportEditing = null; renderSide(); });
+  el.querySelectorAll('[data-save]').forEach(b => b.onclick = () => saveEdit(r, b.dataset.save));
+  const editor = $('report-edit');
+  if (editor) {
+    editor.focus();
+    // A cell is one line: Enter saves it, Escape cancels any edit.
+    editor.onkeydown = (e) => {
+      if (e.key === 'Escape') { reportEditing = null; renderSide(); }
+      else if (e.key === 'Enter' && editor.tagName === 'INPUT') { e.preventDefault(); saveEdit(r, editor.dataset.edit); }
+    };
+  }
   el.querySelectorAll('[data-tab]').forEach(b => b.onclick = () => { sideTab = b.dataset.tab; renderSide(); });
   if (!posted) markFeedback(el, getFeedback());
 };

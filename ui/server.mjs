@@ -100,6 +100,30 @@ const reportState = (text) => {
 };
 
 // The tester skips the report of a story that needs none, with the reason, or undoes that.
+// The tester's own edit of the open draft (a Jira post or a sheet cell), before approving it: the
+// post run posts report.md as it then stands. Only text after the last "Posted" section can change,
+// and only when it is still there exactly once, so an edit made on an outdated view is refused.
+const editReport = (key, { old, text: next }) => {
+  const path = join(CASES, key, 'report.md');
+  const text = readText(path) ?? '';
+  const state = reportState(text);
+  if (!state.draft || state.posted || state.skipped) throw new Error(`${key} has no open draft to edit`);
+  old = String(old ?? ''); next = String(next ?? '').replace(/\r\n/g, '\n').trimEnd();
+  if (!old.trim() || old.length > 20000 || next.length > 20000) throw new Error('Nothing to change');
+  if (!next.trim()) throw new Error('The text can\'t be empty: redraft to leave something out');
+  if (/^## /m.test(next)) throw new Error('A line can\'t start with "## ": that would start a new section');
+  // Whole lines only (a post's text, a table row): an edit that adds to the end can't match its own result.
+  const from = Math.max(0, text.lastIndexOf('\n## Posted'));
+  const found = [];
+  for (let at = text.indexOf(old, from); at >= 0; at = text.indexOf(old, at + 1)) {
+    if ((at === 0 || text[at - 1] === '\n') && /^[ \t]*(\n|$)/.test(text.slice(at + old.length))) found.push(at);
+  }
+  if (found.length !== 1) throw new Error('The draft changed since you opened it: reload and edit again');
+  const at = found[0];
+  writeFileSync(path, text.slice(0, at) + next + text.slice(at + old.length));
+  return readStory(key, true);
+};
+
 // The file's time stays as it was: it stands for the last report (manual results after it ask for a new one).
 const skipReport = (key, { reason, undo }) => {
   const path = join(CASES, key, 'report.md');
@@ -521,6 +545,11 @@ const server = createServer(async (req, res) => {
         if (/^## (Open )?questions\b[^\n]*\n+\s*\S/im.test(draft.replace(/^## Posted[\s\S]*?(?=^## )/m, ''))) return send(res, 400, { error: `The draft for ${m[1]} still has open questions. Answer them and redraft first.` });
       }
       return send(res, 202, startJob([m[1]], m[2], await readBody(req)));
+    }
+    if ((m = p.match(/^\/api\/stories\/([A-Z0-9-]+)\/report-edit$/)) && req.method === 'POST' && KEY.test(m[1])) {
+      if (!existsSync(join(CASES, m[1]))) return send(res, 404, { error: 'not found' });
+      if (busy(m[1]) || sessionBusy()) return send(res, 409, { error: 'Wait for the run to finish' });
+      return send(res, 200, editReport(m[1], await readBody(req)));
     }
     if ((m = p.match(/^\/api\/stories\/([A-Z0-9-]+)\/skip-report$/)) && req.method === 'POST' && KEY.test(m[1])) {
       if (!existsSync(join(CASES, m[1]))) return send(res, 404, { error: 'not found' });

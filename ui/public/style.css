@@ -377,6 +377,15 @@ dl.case-detail dd { margin: 0; overflow-wrap: anywhere; }
 .post-kind { font-size: 12px; color: var(--muted); }
 .post-title { font-size: 13.5px; font-weight: 600; line-height: 1.35; }
 .post-body { padding-top: 8px; box-shadow: 0 -1px 0 var(--line-soft); }
+.post-edit { margin-left: auto; align-self: flex-start; }
+.post-editor { padding-top: 8px; box-shadow: 0 -1px 0 var(--line-soft); }
+.post-editor textarea, .cell-editor { display: block; width: 100%; padding: 8px 10px; border: 0; border-radius: 8px; background: var(--hover); color: var(--ink); font: inherit; font-size: 13px; }
+.post-editor textarea { font-family: var(--mono); font-size: 12.5px; line-height: 1.5; resize: vertical; }
+.post-editor textarea:focus, .cell-editor:focus { outline: 2px solid var(--accent); outline-offset: 0; }
+.post-editor p { margin: 6px 0 10px; }
+.post-editor .buttons, .cell-val .buttons { display: flex; gap: 8px; }
+.cell-val .buttons { margin-top: 6px; }
+.cell-edit { margin-left: 8px; }
 .post-body > :first-child { margin-top: 0; }
 .post-body > :last-child { margin-bottom: 0; }
 .cells { display: grid; gap: 2px; }
