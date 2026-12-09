@@ -358,7 +358,9 @@ const itemFoot = (s) => {
   const c = s.counts;
   const manual = c?.manual && ['prepared', 'tested'].includes(s.stage) && !s.next.action
     ? `<span>${c.manual - c.manualOpen}/${c.manual} tested by hand</span>${s.reportedEarly ? '<span class="early">result already in the sheet</span>' : ''}` : '';
-  return `${stagePill(s.stage)}${manual}${s.tier ? `<span>${esc(s.tier)}</span>` : ''}${s.lane ? `<span>${esc(s.lane)}</span>` : ''}`;
+  // The lane as the last Jira check (or the tester's own move) has it; the one at collect until then.
+  const lane = jiraStatus(s.key) ?? s.lane;
+  return `${stagePill(s.stage)}${manual}${s.tier ? `<span>${esc(s.tier)}</span>` : ''}${lane ? `<span>${esc(lane)}</span>` : ''}`;
 };
 
 const renderInbox = () => {
