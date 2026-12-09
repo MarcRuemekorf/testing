@@ -53,6 +53,7 @@ const STAGES = {
   tested: { label: 'Tested', cls: 'warn' },
   drafted: { label: 'Report drafted', cls: 'accent' },
   reported: { label: 'Reported', cls: 'ok' },
+  skipped: { label: 'Report skipped', cls: 'ok' },
 };
 const STATE_CLS = { Passed: 'ok', 'Passed with remarks': 'ok', Failed: 'bad', Blocked: 'warn', 'Not testable': 'warn' };
 const RANK = { failed: 0, blocked: 1, flaky: 2, passed: 3, 'not-automated': 4, skipped: 5 };
@@ -318,7 +319,7 @@ const GROUPS = [
   { id: 'move', title: 'Move in Jira', match: s => Boolean(jiraMove(s.key)) && !s.counts?.manualOpen && !s.next?.action },
   { id: 'prepare', title: 'To prepare', match: s => s.stage === 'collected' },
   { id: 'stuck', title: 'Manual tests', match: s => !s.next.action && ['prepared', 'tested'].includes(s.stage) },
-  { id: 'done', title: 'Reported', match: s => s.stage === 'reported' },
+  { id: 'done', title: 'Done', match: s => ['reported', 'skipped'].includes(s.stage) },
 ];
 const PRIORITY = ['move', 'act', 'prepare', 'stuck', 'done'];
 const groupOf = (s) => PRIORITY.find(id => GROUPS.find(g => g.id === id).match(s)) ?? null;
@@ -330,7 +331,7 @@ const selected = new Set();
 
 // Filters are a per-viewer convenience, kept in this browser only.
 const FILTERS = {
-  stage: { label: 'Stage', values: ['collected', 'prepared', 'tested', 'drafted', 'reported'], name: v => STAGES[v].label, of: s => s.stage },
+  stage: { label: 'Stage', values: ['collected', 'prepared', 'tested', 'drafted', 'reported', 'skipped'], name: v => STAGES[v].label, of: s => s.stage },
   result: { label: 'Sheet result', values: ['Passed', 'Passed with remarks', 'Failed', 'Blocked', 'Not testable', 'none'], name: v => v === 'none' ? 'No result yet' : v, of: s => s.rowState ?? 'none' },
   tier: { label: 'Priority', values: ['P0', 'P1', 'P2', 'P3', 'none'], name: v => v === 'none' ? 'No tier' : v, of: s => s.tier ?? 'none' },
 };
@@ -762,13 +763,24 @@ const bindManual = (el) => {
 
 // --- Right: next step, results, report, activity -----------------------------------------
 
+// The story whose report the tester is about to skip: the card then asks for the reason.
+let skipFor = null;
+const skipButton = `<button data-skip="ask" title="For a story that needs no report: nothing is posted to Jira or written to the sheet">Skip report</button>`;
+
 const nextCard = () => {
   const r = story.results;
   if (isRunning(story.key)) return `<div class="next-card"><div class="label">Running</div><div class="what">A run is in progress</div><div class="buttons"><button data-tab="activity">${icon('tool')} Watch the run</button></div></div>`;
   const a = story.next.action;
+  if (skipFor === story.key && ['report-draft', 'report-post'].includes(a)) return `<div class="next-card"><div class="label">Skip report</div><div class="what">Why does this story need no report?</div>
+    <input class="skip-reason" id="skip-reason" maxlength="500" placeholder="For example: tested and recorded under MAK-123">
+    <div class="small" style="margin:-4px 0 10px">Nothing is posted to Jira or written to the sheet. The reason is kept in report.md.</div>
+    <div class="buttons"><button class="primary" data-skip="confirm">${icon('check')} Skip report</button><button data-skip="cancel">Cancel</button></div></div>`;
+  if (story.stage === 'skipped') return `<div class="next-card finish"><div class="label">Done</div><div class="what">${icon('check')} Report skipped</div>
+    <div class="small" style="margin:-4px 0 10px">${esc(story.report?.skipReason ?? '')}</div>
+    <div class="buttons"><button data-skip="undo">${icon('back')} Undo skip</button></div></div>`;
   if (a === 'prepare') return `<div class="next-card"><div class="label">Next step</div><div class="what">Prepare the test plan</div><div class="small" style="margin:-4px 0 12px">Runs <code>/prepare ${esc(story.key)}</code>. Questions it can't settle land under Open questions.</div><div class="buttons"><button class="primary" data-action="prepare">${icon('prepare')} Prepare test plan</button></div></div>`;
-  if (a === 'report-draft') return `<div class="next-card"><div class="label">Next step</div><div class="what">Draft the report for Jira and the sheet</div><div class="small muted" style="margin:-4px 0 10px">Runs <code>/report ${esc(story.key)}</code> as a draft: nothing is posted.</div><div class="buttons"><button class="primary" data-action="report-draft">${icon('draft')} Draft report</button></div></div>`;
-  if (a === 'report-post') return `<div class="next-card"><div class="label">Next step</div><div class="what">Review the draft, then approve to post it</div><div class="buttons"><button class="primary" data-tab="report">${icon('review')} Review report</button></div></div>`;
+  if (a === 'report-draft') return `<div class="next-card"><div class="label">Next step</div><div class="what">Draft the report for Jira and the sheet</div><div class="small muted" style="margin:-4px 0 10px">Runs <code>/report ${esc(story.key)}</code> as a draft: nothing is posted.</div><div class="buttons"><button class="primary" data-action="report-draft">${icon('draft')} Draft report</button>${skipButton}</div></div>`;
+  if (a === 'report-post') return `<div class="next-card"><div class="label">Next step</div><div class="what">Review the draft, then approve to post it</div><div class="buttons"><button class="primary" data-tab="report">${icon('review')} Review report</button>${skipButton}</div></div>`;
   // Running the tests is the middle pane's main button; no card repeats it.
   if (a === 'test') return '';
   if (story.stage === 'reported' && r?.row?.sheetState) {
@@ -795,13 +807,26 @@ const markMoved = async (what) => {
   } catch (e) { alert(e.message); }
 };
 
+const skipReport = async (step) => {
+  if (step === 'ask' || step === 'cancel') { skipFor = step === 'ask' ? story.key : null; renderSide(); return; }
+  const reason = $('skip-reason')?.value.trim() ?? '';
+  if (step === 'confirm' && !reason) { $('skip-reason').focus(); return; }
+  try {
+    story = { ...story, ...await api(`/api/stories/${story.key}/skip-report`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(step === 'undo' ? { undo: true } : { reason }) }) };
+    skipFor = null;
+    await refresh();
+  } catch (e) { alert(e.message); }
+};
+
 const renderSide = () => {
   if (!story || story.notCollected) { sideEl.innerHTML = ''; return; }
   const running = isRunning(story.key);
   sideTab = sideTab ?? (running ? 'activity' : story.stage === 'drafted' ? 'report' : 'results');
-  const tabs = [['results', 'Results', false], ['report', 'Report', Boolean(story.report?.draft && !story.report.posted)], ['activity', 'Activity', running]];
+  const tabs = [['results', 'Results', false], ['report', 'Report', Boolean(story.report?.draft && !story.report.posted && !story.report.skipped)], ['activity', 'Activity', running]];
   const next = sideTab === 'report' && story.next.action === 'report-post' ? '' : nextCard();
   // Rebuilt on every change: keep the scroll position while the story and tab stay the same.
+  // A rebuild while the tester types the skip reason keeps what they typed.
+  const typedReason = $('skip-reason')?.value ?? '';
   const view = `${story.key}/${sideTab}`;
   const scrollTop = sideEl.dataset.view === view ? sideEl.querySelector('.pane-scroll')?.scrollTop ?? 0 : 0;
   sideEl.dataset.view = view;
@@ -812,6 +837,8 @@ const renderSide = () => {
   sideEl.querySelectorAll('[data-tab]').forEach(b => b.onclick = () => { sideTab = b.dataset.tab; renderSide(); });
   sideEl.querySelectorAll('.next-card [data-action]').forEach(b => b.onclick = () => runAction(b.dataset.action));
   sideEl.querySelectorAll('[data-moved]').forEach(b => b.onclick = () => markMoved(b.dataset.moved));
+  sideEl.querySelectorAll('[data-skip]').forEach(b => b.onclick = () => skipReport(b.dataset.skip));
+  if (skipFor === story.key && $('skip-reason')) { $('skip-reason').value = typedReason; $('skip-reason').focus(); }
   ({ results: sideResults, report: sideReport, activity: sideActivity })[sideTab]($('side-body'));
   if (sideTab !== 'activity') sideEl.querySelector('.pane-scroll').scrollTop = scrollTop;
 };

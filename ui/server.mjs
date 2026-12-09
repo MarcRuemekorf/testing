@@ -2,7 +2,7 @@
 // and results, and buttons that run the pipeline's skills through Claude Code (headless).
 // Binds to 127.0.0.1 only: test-cases/ holds account data and is never served elsewhere.
 import { createServer } from 'node:http';
-import { readFileSync, existsSync, readdirSync, statSync, mkdirSync, writeFileSync, appendFileSync } from 'node:fs';
+import { readFileSync, existsSync, readdirSync, statSync, mkdirSync, writeFileSync, appendFileSync, utimesSync } from 'node:fs';
 import { join, extname, dirname } from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
@@ -53,6 +53,7 @@ const sheetRow = (text) => {
 const manualAfterReport = (f) => f.report?.posted && (f.results?.cases ?? []).some(c => c.manual?.at && c.manual.at > f.report.at);
 
 const stageOf = (f) => {
+  if (f.report?.skipped) return 'skipped';
   // Never 'drafted' then: the posted report.md still holds the old drafts, which must not be posted again.
   if (manualAfterReport(f)) return 'tested';
   // context.md: every case needs a result before the sheet and Jira are updated, so a story
@@ -84,15 +85,40 @@ const nextStep = (s) => {
       return open ? { label: `${open} manual case${open > 1 ? 's' : ''} to test before posting`, action: null } : { label: 'Review and approve the report', action: 'report-post' };
     }
     case 'reported': return { label: 'Done. Move the ticket in Jira by hand', action: null };
+    case 'skipped': return { label: 'Done: report skipped', action: null };
     default: return { label: '', action: null };
   }
 };
 
 // Posted only when a "Posted" section follows the last draft: a redraft after posting is a new draft.
+// Skipped when the tester's "Skipped" section comes last: the story needs no report.
 const reportState = (text) => {
   const last = (re) => Math.max(-1, ...[...text.matchAll(re)].map(m => m.index));
-  const draftAt = last(/^## (Jira|Sheet)\b/gm), postedAt = last(/^## Posted/gm);
-  return { draft: draftAt >= 0, posted: postedAt > draftAt };
+  const draftAt = last(/^## (Jira|Sheet)\b/gm), postedAt = last(/^## Posted/gm), skippedAt = last(/^## Skipped/gm);
+  const skipped = skippedAt > Math.max(draftAt, postedAt);
+  return { draft: draftAt >= 0, posted: postedAt > draftAt, skipped, skipReason: skipped ? text.slice(skippedAt).match(/^- Reason: (.*)$/m)?.[1] ?? null : null };
+};
+
+// The tester skips the report of a story that needs none, with the reason, or undoes that.
+// The file's time stays as it was: it stands for the last report (manual results after it ask for a new one).
+const skipReport = (key, { reason, undo }) => {
+  const path = join(CASES, key, 'report.md');
+  const text = readText(path) ?? '';
+  const keepTime = () => { if (text) { const t = statSync(path).mtime; return () => utimesSync(path, t, t); } return () => {}; };
+  if (undo) {
+    if (!reportState(text).skipped) throw new Error(`The report of ${key} isn't skipped`);
+    const restore = keepTime();
+    writeFileSync(path, text.slice(0, text.lastIndexOf('\n## Skipped')).trimEnd() + '\n');
+    restore();
+    return readStory(key, true);
+  }
+  reason = String(reason ?? '').trim().replace(/\s+/g, ' ').slice(0, 500);
+  if (!reason) throw new Error('Say why this story needs no report');
+  const tester = readJson(join(CASES, 'config.json'))?.tester ?? null;
+  const restore = keepTime();
+  writeFileSync(path,`${(text || `# Report ${key}\n`).trimEnd()}\n\n## Skipped\n\n${new Date().toISOString()}\n\n${tester ? `- By: ${tester}\n` : ''}- Reason: ${reason}\n- Nothing was posted to Jira or written to the sheet.\n`);
+  restore();
+  return readStory(key, true);
 };
 
 const readStory = (key, full = false) => {
@@ -495,6 +521,11 @@ const server = createServer(async (req, res) => {
         if (/^## (Open )?questions\b[^\n]*\n+\s*\S/im.test(draft.replace(/^## Posted[\s\S]*?(?=^## )/m, ''))) return send(res, 400, { error: `The draft for ${m[1]} still has open questions. Answer them and redraft first.` });
       }
       return send(res, 202, startJob([m[1]], m[2], await readBody(req)));
+    }
+    if ((m = p.match(/^\/api\/stories\/([A-Z0-9-]+)\/skip-report$/)) && req.method === 'POST' && KEY.test(m[1])) {
+      if (!existsSync(join(CASES, m[1]))) return send(res, 404, { error: 'not found' });
+      if (busy(m[1]) || sessionBusy()) return send(res, 409, { error: 'Wait for the run to finish' });
+      return send(res, 200, skipReport(m[1], await readBody(req)));
     }
     if ((m = p.match(/^\/api\/stories\/([A-Z0-9-]+)\/rerun$/)) && req.method === 'POST' && KEY.test(m[1])) {
       if (busy(m[1])) return send(res, 409, { error: `Already running for ${m[1]}` });

@@ -43,6 +43,7 @@ result in the sheet, for the sheet-vs-Jira check only (step 6).
    | `+ cases.json` | prepared | `/test` |
    | `+ results.json` | tested | `/report` |
    | `+ report.md` with a "Posted" section | reported | done |
+   | `report.md` ending with a "Skipped" section | report skipped | done (the tester chose to skip the report; give the reason from that section) |
 
    Add the details that tell where the story really is:
    - **Dates**: `Collected:` in `source.md`, `preparedAt` in `cases.json`,

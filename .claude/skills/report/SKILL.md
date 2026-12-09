@@ -11,7 +11,10 @@ Last stage of the testing pipeline (collect → prepare → test → **report**)
 
 **Which stories**: the keys given as arguments. With none, use every story
 in `session.stories` from `test-cases/config.json` that has a
-`results.json`. With no keys and no session, ask. Draft all of them first,
+`results.json`, except stories whose `report.md` ends with a "Skipped"
+section: the tester decided they need no report (the reason is in that
+section). Name them, and report one only when its key is given. With no
+keys and no session, ask. Draft all of them first,
 then confirm them all together, so the user reviews everything that will
 be posted in one pass.
 
