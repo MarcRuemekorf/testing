@@ -124,6 +124,17 @@ After the final run, build `test-cases/<KEY>/results.json` from
 `<case id>: ` prefix of the test title (the last entry of `titlePath`).
 Every case in `cases.json` appears exactly once in `results.json`.
 
+An e2e case can hold the tester's **verdict**: they disagreed with the
+run in the testing UI. Its `verdict` (result, note, and the run outcome
+it was given on) replaces the run's result, and the run's own fields are
+kept under `e2e`. Classify from the run as always, ignoring the verdict,
+and let the script decide whether it still holds: when the old
+`results.json` has any `verdict`, copy it to
+`test-cases/<KEY>/.results.before.json` before writing the new one, then
+run `node scripts/keep-verdicts.mjs <KEY>`. It puts back each verdict whose
+run outcome is unchanged. Name the verdicts it reports as no longer
+applying in your summary.
+
 When a `results.json` already exists, carry each case's `reportedAs` and
 `recordedInSheet` over into the new one. Report relies on them to know
 what is already in Jira and the sheet, so dropping them leads to duplicate

@@ -338,6 +338,9 @@ dl.case-detail dd { margin: 0; overflow-wrap: anywhere; }
 .manual-actions .linkish { margin-left: auto; }
 .manual-done { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .manual-done .edit-btn { margin-left: auto; }
+/* An e2e case without a verdict: only the run's result and Disagree, so it stays small. */
+.manual-quiet { padding: 6px 8px 6px 14px; background: transparent; box-shadow: inset 0 0 0 1px var(--line-soft); }
+.verdict-run { display: inline-flex; align-items: center; gap: 6px; margin-left: 6px; font-weight: 400; }
 .manual-note { margin: 8px 0 0; font-size: 13.5px; white-space: pre-wrap; }
 .linkish.danger, .linkish.danger:hover { color: var(--bad); }
 /* Edit and Change: a quiet action next to content, which lights up like the other quiet buttons on hover. */

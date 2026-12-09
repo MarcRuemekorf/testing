@@ -12,7 +12,7 @@ import { readFileSync, writeFileSync, existsSync, rmSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { finishResults, planDigest, rerunCheck } from './results.mjs';
+import { finishResults, planDigest, rerunCheck, failureKey, sameFailure, keepVerdicts } from './results.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const key = process.argv[2]?.toUpperCase();
@@ -64,12 +64,6 @@ const failureOf = (attempt) => {
   try { path = attempt.failure?.url ? new URL(attempt.failure.url).pathname : null; } catch { }
   return { code: attempt.error?.code ?? null, line: step?.source?.line ?? null, locator: attempt.error?.details?.locator ?? null, path };
 };
-// Results written by Claude before this script existed have only errorCode and the line in failedStep.
-const sameFailure = (prev, now) => {
-  const was = prev.failure ?? { code: prev.errorCode ?? null, line: Number(prev.failedStep?.match(/:(\d+)\)\s*$/)?.[1]) || null };
-  if (!was.code || !was.line || was.code !== now.code || was.line !== now.line) return false;
-  return ['locator', 'path'].every(k => !was[k] || !now[k] || was[k] === now[k]);
-};
 const evidence = (attempt) => {
   const paths = (attempt?.artifacts ?? []).map(a => a.path);
   const folder = paths[0]?.split('/')[0];
@@ -79,7 +73,9 @@ const evidence = (attempt) => {
 
 const fresh = [];
 const cases = plan.cases.map((c) => {
-  const prev = before?.cases?.find(p => p.id === c.id);
+  const found = before?.cases?.find(p => p.id === c.id);
+  // Compared with what the run decided before; the tester's verdict comes back afterwards (keepVerdicts).
+  const prev = found?.e2e ? { ...found, ...found.e2e } : found;
   const kept = { ...(prev?.reportedAs ? { reportedAs: prev.reportedAs } : {}), ...(prev?.recordedInSheet ? { recordedInSheet: prev.recordedInSheet } : {}) };
   const base = { id: c.id, title: c.title, acRefs: c.acRefs, sheetTab: c.sheetTab, sheetRow: c.sheetRow };
   // Manual cases keep the tester's own result, as /test does.
@@ -94,7 +90,7 @@ const cases = plan.cases.map((c) => {
   const common = { testLocation, errorCode: failure.code, failure, ...evidence(attempt) };
   if (r.status === 'flaky') return { ...base, status: 'flaky', classification: 'environment', uncertain: false, sheetState: 'In progress', ...common,
     failedStep: attempt?.steps?.find(s => s.status === 'failed')?.label ?? null, notes: `Failed, then passed on retry: ${attempt?.error?.message ?? ''}`.trim(), ...kept };
-  if (prev?.status === 'failed' && prev.classification && sameFailure(prev, failure)) {
+  if (prev?.status === 'failed' && prev.classification && sameFailure(failureKey(prev), failure)) {
     const { classification, uncertain, breaksAcceptance, sheetState, failedStep, expected, actual, notes } = prev;
     return { ...base, status: 'failed', classification, uncertain, ...(breaksAcceptance !== undefined ? { breaksAcceptance } : {}), sheetState,
       ...common, failedStep, expected, actual, notes, judgedAt: prev.judgedAt ?? before.runAt, ...kept };
@@ -125,8 +121,11 @@ const results = {
   cases,
 };
 finishResults(results, plan);
+const verdicts = keepVerdicts(before, results, plan);
 writeFileSync(join(dir, 'results.json'), JSON.stringify(results, null, 2) + '\n');
 rmSync(pendingFile, { force: true });
 const s = results.summary;
-const judged = cases.filter(c => c.judgedAt).map(c => c.id);
+const judged = cases.filter(c => (c.e2e ?? c).judgedAt).map(c => c.id);
+if (verdicts.kept.length) console.log(`Your verdict still holds: ${verdicts.kept.join(', ')}`);
+if (verdicts.dropped.length) console.log(`Your verdict no longer applies, the outcome changed: ${verdicts.dropped.join(', ')}`);
 console.log(`Recorded: ${s.passed} passed, ${s.failed} failed${judged.length ? ` (same as before: ${judged.join(', ')})` : ''}, ${s.flaky} flaky${s.notAutomated ? `, ${s.notAutomated} manual` : ''}. Ticket so far: ${results.row?.sheetState ?? 'no result'}.`);

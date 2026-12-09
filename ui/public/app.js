@@ -591,7 +591,7 @@ const renderDetail = () => {
           ${k.manualReason ? `<dt>Manual</dt><dd>${esc(k.manualReason)}</dd>` : ''}
           ${k.acRefs?.length ? `<dt>Covers</dt><dd>${esc(k.acRefs.join(', '))}</dd>` : ''}
         </dl>
-        ${k.automation === 'e2e' ? '' : manualBlock(k)}
+        ${manualBlock(k)}
       </li>`).join('')}</ol>`) : ''}
 
     ${c?.openQuestions?.length ? section('Open questions', planQuestions(c.openQuestions, running)) : ''}
@@ -702,40 +702,56 @@ const NOTE_ASKS = {
   'Not testable': 'What is unclear in the criteria',
 };
 const manualDrafts = new Map();
-const manualOf = (k) => story.results?.cases?.find(r => r.id === k.id)?.manual ?? null;
+const resultOf = (k) => story.results?.cases?.find(r => r.id === k.id) ?? null;
+// The tester's own result: on a manual case, or their verdict on an e2e case's run.
+const manualOf = (k) => (k.automation === 'e2e' ? resultOf(k)?.verdict : resultOf(k)?.manual) ?? null;
+// The run's own result of an e2e case (kept under `e2e` while a verdict replaces it).
+const runOf = (k) => { const r = resultOf(k); const run = r?.e2e ?? r; return run && !['skipped', 'not-automated'].includes(run.status) ? run : null; };
 const manualBlock = (k) => {
+  const e2e = k.automation === 'e2e';
+  const run = e2e ? runOf(k) : null;
+  // An e2e case without a run has nothing to disagree with yet.
+  if (e2e && !run) return '';
   const done = manualOf(k);
   const draft = manualDrafts.get(k.id);
+  const runSaid = run ? `<span class="small muted">${done ? 'Run said' : 'Run'}</span>${statePill(run.sheetState ?? run.status)}` : '';
   if (done && !draft) return `
     <div class="manual" data-case="${esc(k.id)}">
-      <div class="manual-done">${statePill(done.result)}<span class="small muted">by ${esc(done.tester ?? 'you')}, ${esc(fmt(done.at))}</span>
+      <div class="manual-done">${e2e ? '<span class="small muted">Your verdict</span>' : ''}${statePill(done.result)}<span class="small muted">by ${esc(done.tester ?? 'you')}, ${esc(fmt(done.at))}</span>${e2e ? `<span class="verdict-run">${runSaid}</span>` : ''}
         <button class="edit-btn" data-manual="edit" ${isRunning(story.key) ? 'disabled' : ''}>Change</button></div>
       ${done.note ? `<p class="manual-note">${esc(done.note)}</p>` : ''}
     </div>`;
+  if (e2e && !draft) return `
+    <div class="manual manual-quiet" data-case="${esc(k.id)}">
+      <div class="manual-done">${runSaid}
+        <button class="edit-btn" data-manual="edit" ${isRunning(story.key) ? 'disabled' : ''} title="Give your own result when you don't agree with the run">Disagree</button></div>
+    </div>`;
   const d = draft ?? { result: null, note: '' };
-  const needsNote = d.result && d.result !== 'Passed';
+  // A verdict always says why: it overrules the run.
+  const needsNote = d.result && (e2e || d.result !== 'Passed');
   return `
     <div class="manual" data-case="${esc(k.id)}">
-      <div class="manual-label">Your result</div>
+      <div class="manual-label">${e2e ? `Your verdict <span class="verdict-run">${runSaid}</span>` : 'Your result'}</div>
       <div class="chips" role="group" aria-label="Result of ${esc(short(k.id))}">
         ${MANUAL_RESULTS.map(r => `<button class="chip res-${esc(STATE_CLS[r] ?? '')}${d.result === r ? ' on' : ''}" aria-pressed="${d.result === r}" data-result="${esc(r)}">${d.result === r ? icon('check') : ''}${esc(r)}</button>`).join('')}
       </div>
       ${d.result ? `
-        <textarea class="manual-input" rows="2" placeholder="${esc(NOTE_ASKS[d.result])}" aria-label="Note">${esc(d.note)}</textarea>
+        <textarea class="manual-input" rows="2" placeholder="${esc(e2e ? 'Why you disagree with the run: what you checked and what happened' : NOTE_ASKS[d.result])}" aria-label="Note">${esc(d.note)}</textarea>
         <div class="manual-actions">
-          <button class="primary" data-manual="save" ${needsNote && !d.note.trim() ? 'disabled' : ''}>${icon('check')} Save result</button>
+          <button class="primary" data-manual="save" ${needsNote && !d.note.trim() ? 'disabled' : ''}>${icon('check')} ${e2e ? 'Save verdict' : 'Save result'}</button>
           <button data-manual="cancel">Cancel</button>
-          ${done ? '<button class="linkish danger" data-manual="clear">Remove result</button>' : ''}
-        </div>` : done ? '<div class="manual-actions"><button data-manual="cancel">Cancel</button></div>' : ''}
+          ${done ? `<button class="linkish danger" data-manual="clear">${e2e ? 'Remove verdict' : 'Remove result'}</button>` : ''}
+        </div>` : done || e2e ? '<div class="manual-actions"><button data-manual="cancel">Cancel</button></div>' : ''}
     </div>`;
 };
 const bindManual = (el) => {
   const id = el.dataset.case;
   const k = story.cases.cases.find(c => c.id === id);
   const redraw = () => { el.outerHTML = manualBlock(k); bindManual(detailEl.querySelector(`.manual[data-case="${CSS.escape(id)}"]`)); };
+  const e2e = k.automation === 'e2e';
   const save = async (result, note) => {
     try {
-      story = { ...story, ...await api(`/api/stories/${story.key}/manual`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ caseId: id, result, note }) }) };
+      story = { ...story, ...await api(`/api/stories/${story.key}/${e2e ? 'verdict' : 'manual'}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ caseId: id, result, note }) }) };
       manualDrafts.delete(id);
       await loadOverview(); render();
     } catch (e) { alert(e.message); }
@@ -750,14 +766,16 @@ const bindManual = (el) => {
   if (input) input.oninput = () => {
     const d = manualDrafts.get(id); d.note = input.value;
     const btn = el.querySelector('[data-manual="save"]');
-    btn.disabled = d.result !== 'Passed' && !d.note.trim();
+    btn.disabled = (e2e || d.result !== 'Passed') && !d.note.trim();
   };
   el.querySelectorAll('[data-manual]').forEach(b => b.onclick = () => {
     const what = b.dataset.manual;
-    if (what === 'edit') { const m = manualOf(k); manualDrafts.set(id, { result: m.result, note: m.note }); redraw(); }
+    if (what === 'edit') { const m = manualOf(k); manualDrafts.set(id, { result: m?.result ?? null, note: m?.note ?? '' }); redraw(); }
     if (what === 'cancel') { manualDrafts.delete(id); redraw(); }
     if (what === 'save') { const d = manualDrafts.get(id); save(d.result, d.note); }
-    if (what === 'clear') ask({ title: `Remove your result for ${short(id)}?`, body: `<p>${esc(k.title)}</p><p class="small muted">The case goes back to having no result.</p>`, ok: 'Remove result', okIcon: 'cross', danger: true }).then(yes => yes && save(null, ''));
+    if (what === 'clear') ask(e2e
+      ? { title: `Remove your verdict for ${short(id)}?`, body: `<p>${esc(k.title)}</p><p class="small muted">The run's own result counts again.</p>`, ok: 'Remove verdict', okIcon: 'cross', danger: true }
+      : { title: `Remove your result for ${short(id)}?`, body: `<p>${esc(k.title)}</p><p class="small muted">The case goes back to having no result.</p>`, ok: 'Remove result', okIcon: 'cross', danger: true }).then(yes => yes && save(null, ''));
   });
 };
 
@@ -861,15 +879,19 @@ const sideResults = (el) => {
     <p class="run-meta">Run ${esc(fmt(r.runAt))}. ${!r.row ? 'Sheet row left unchanged.'
       : story.rowPartial ? `Result so far: ${statePill(r.row.sheetState, true)} Sheet row ${esc(r.row.sheetRow)} waits for ${plural(story.manualOpen, 'manual case')}.`
       : `Sheet row ${esc(r.row.sheetRow)}: ${statePill(r.row.sheetState)}`}</p>
-    ${[...r.cases].sort((a, b) => (RANK[a.status] ?? 9) - (RANK[b.status] ?? 9)).map(k => `
+    ${[...r.cases].sort((a, b) => (RANK[a.status] ?? 9) - (RANK[b.status] ?? 9)).map(k => {
+      // The tester's own result: by hand on a manual case, or their verdict over an e2e run.
+      const own = k.manual ?? k.verdict;
+      return `
       <div class="result-row is-${esc(k.status)}">
-        <div class="head">${icon(k.manual ? { 'Passed': 'check', 'Passed with remarks': 'check', 'Failed': 'cross' }[k.manual.result] ?? 'alert' : { passed: 'check', failed: 'cross', blocked: 'alert', flaky: 'alert' }[k.status] ?? 'info')}<span class="id">${esc(short(k.id))}</span>${k.manual ? `${statePill(k.manual.result)}<span class="pill">by hand</span>` : `<span class="pill ${CASE_CLS[k.status] ?? ''}">${esc(k.status === 'not-automated' ? 'manual' : k.status)}</span>`}${k.uncertain ? '<span class="pill warn">uncertain</span>' : ''}</div>
+        <div class="head">${icon(own ? { 'Passed': 'check', 'Passed with remarks': 'check', 'Failed': 'cross' }[own.result] ?? 'alert' : { passed: 'check', failed: 'cross', blocked: 'alert', flaky: 'alert' }[k.status] ?? 'info')}<span class="id">${esc(short(k.id))}</span>${own ? `${statePill(own.result)}<span class="pill">${k.manual ? 'by hand' : 'your verdict'}</span>${k.verdict ? `<span class="small muted">run: ${esc(k.e2e?.sheetState ?? k.e2e?.status ?? '')}</span>` : ''}` : `<span class="pill ${CASE_CLS[k.status] ?? ''}">${esc(k.status === 'not-automated' ? 'manual' : k.status)}</span>`}${k.uncertain ? '<span class="pill warn">uncertain</span>' : ''}</div>
         <div style="margin-top:3px">${esc(k.title)}</div>
         ${k.status === 'failed' || k.status === 'blocked' ? `<div class="case-detail">${k.expected ? `<b>Expected</b> ${esc(k.expected)}<br>` : ''}${k.actual ? `<b>Actual</b> ${esc(k.actual)}` : ''}</div>` : ''}
-        ${k.notes && !k.manual ? `<div class="case-detail">${esc(k.notes)}</div>` : ''}
-        ${k.manual?.result === 'Passed' && k.manual.note ? `<div class="case-detail">${esc(k.manual.note)}</div>` : ''}
+        ${k.notes && !own ? `<div class="case-detail">${esc(k.notes)}</div>` : ''}
+        ${own?.result === 'Passed' && own.note ? `<div class="case-detail">${esc(own.note)}</div>` : ''}
         ${k.reportedAs ? `<div class="case-detail"><b>Reported</b> ${esc(k.reportedAs.type)} on ${esc(k.reportedAs.issue)}</div>` : ''}
-      </div>`).join('')}`;
+      </div>`;
+    }).join('')}`;
 };
 
 // report.md, split into what it would post: "## Jira: …" sections, the "## Sheet" table, and the

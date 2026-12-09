@@ -56,7 +56,8 @@ result in the sheet, for the sheet-vs-Jira check only (step 6).
      say so.
    - **Tested**: the `summary` counts, and on a ticket sheet the row's
      combined `row.sheetState` (or "row left unchanged" when `row` is
-     `null`).
+     `null`). Name cases where the tester's `verdict` replaces the run's
+     result (under `e2e`), with both results.
    - **Reported**: how many cases have `recordedInSheet` and `reportedAs`.
      Cases with a result but neither are still waiting for `/report`. A
      `report.md` with drafts but no "Posted" section means a report was

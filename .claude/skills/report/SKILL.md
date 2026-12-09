@@ -94,6 +94,11 @@ Jira nor the sheet, and name the cases that still need a result.
   `test-defect` cases, whatever the section says.
 - **For the sheet**: every case in `results.json`, each with its
   `sheetState`.
+- **The tester's verdict**: an e2e case with a `verdict` is reported by
+  the verdict, never by what the run decided (kept under `e2e`). The
+  verdict's note is the finding (`actual`): write it as what was checked
+  and what happened. The run's screenshots and trace still belong to the
+  case.
 
 Before drafting, **re-fetch the story's current status** from Jira. The
 status in `results.json` may be stale, and it decides the route.

@@ -6,7 +6,7 @@ import { readFileSync, existsSync, readdirSync, statSync, mkdirSync, writeFileSy
 import { join, extname, dirname } from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { finishResults, planDigest, rerunCheck } from '../scripts/results.mjs';
+import { finishResults, planDigest, rerunCheck, TESTER_RESULTS, applyVerdict, clearVerdict, runBasis, keepVerdicts } from '../scripts/results.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const CASES = join(ROOT, 'test-cases');
@@ -50,7 +50,7 @@ const sheetRow = (text) => {
 };
 
 // A manual result entered after the report was posted needs a new report.
-const manualAfterReport = (f) => f.report?.posted && (f.results?.cases ?? []).some(c => c.manual?.at && c.manual.at > f.report.at);
+const manualAfterReport = (f) => f.report?.posted && (f.results?.cases ?? []).some(c => [c.manual?.at, c.verdict?.at].some(at => at && at > f.report.at));
 
 const stageOf = (f) => {
   if (f.report?.skipped) return 'skipped';
@@ -223,13 +223,7 @@ const overview = () => {
 
 // The tester's verdict on a manual case, recorded in results.json the way /test records a run, so
 // /report treats it like any other result. The mapping and the ticket rule come from context.md.
-const MANUAL = {
-  'Passed': { status: 'passed', classification: null },
-  'Passed with remarks': { status: 'failed', classification: 'app-defect', breaksAcceptance: false },
-  'Failed': { status: 'failed', classification: 'app-defect', breaksAcceptance: true },
-  'Blocked': { status: 'blocked', classification: 'environment' },
-  'Not testable': { status: 'blocked', classification: 'environment', uncertain: true },
-};
+const MANUAL = TESTER_RESULTS;
 const recordManual = (key, { caseId, result, note }) => {
   const dir = join(CASES, key);
   const plan = readJson(join(dir, 'cases.json'));
@@ -262,6 +256,26 @@ const recordManual = (key, { caseId, result, note }) => {
     Object.assign(rc, { status: 'not-automated', classification: null, uncertain: false, sheetState: null });
   }
 
+  finishResults(results, plan);
+  writeFileSync(join(dir, 'results.json'), JSON.stringify(results, null, 2) + '\n');
+  return readStory(key, true);
+};
+
+// The tester's verdict on an e2e case when they disagree with the run: it replaces the run's
+// result (kept under `e2e`) for the row and the report, until a run's outcome changes.
+const recordVerdict = (key, { caseId, result, note }) => {
+  const dir = join(CASES, key);
+  const plan = readJson(join(dir, 'cases.json'));
+  const results = readJson(join(dir, 'results.json'));
+  const planned = plan?.cases?.find(c => c.id === caseId);
+  const rc = results?.cases?.find(c => c.id === caseId);
+  if (!planned || planned.automation !== 'e2e') throw new Error(`${caseId} isn't an e2e case`);
+  if (!rc || ['skipped', 'not-automated'].includes((rc.e2e ?? rc).status)) throw new Error(`${caseId} has no run result to disagree with`);
+  if (result && !TESTER_RESULTS[result]) throw new Error(`Unknown result ${result}`);
+  note = String(note ?? '').trim();
+  if (result && !note) throw new Error('Say why you disagree with the run: a verdict needs a note');
+  if (result) applyVerdict(rc, planned, { result, note, tester: results.session?.tester ?? null, at: new Date().toISOString(), basis: runBasis(rc) });
+  else if (rc.verdict) clearVerdict(rc);
   finishResults(results, plan);
   writeFileSync(join(dir, 'results.json'), JSON.stringify(results, null, 2) + '\n');
   return readStory(key, true);
@@ -422,6 +436,8 @@ const launch = (key, keys, action, spec) => {
   mkdirSync(JOBS_DIR, { recursive: true });
   const id = `${Date.now()}-${key}-${action}`;
   const job = { id, key, keys, targets: spec.targets ?? keys, action, title: spec.title, state: 'running', startedAt: new Date().toISOString(), endedAt: null, result: null, events: [], listeners: new Set(), log: join(JOBS_DIR, `${id}.jsonl`) };
+  // The results a test run starts from: the tester's verdicts in them come back after it (afterTestRun).
+  if (action === 'test') job.before = Object.fromEntries(keys.map(k => [k, readJson(join(CASES, k, 'results.json'))]));
   jobs.set(id, job);
   const args = ['-p', spec.prompt, '--output-format', 'stream-json', '--verbose', '--permission-mode', 'acceptEdits',
     '--append-system-prompt', spec.system, '--allowedTools', ...spec.allowed, '--disallowedTools', ...spec.disallowed];
@@ -447,14 +463,16 @@ const startRerun = (key) => {
   return runProcess(job, process.execPath, [join(ROOT, 'scripts', 'rerun.mjs'), key], false);
 };
 
-// The plan a Claude test run wrote its tests for, so a later rerun can tell when the plan changed.
-const stampPlanDigest = (job) => {
+// After a Claude test run: the plan its tests were written for, so a later rerun can tell when the
+// plan changed, and the tester's verdicts back on the cases whose outcome stayed the same.
+const afterTestRun = (job) => {
   for (const key of job.keys) {
     const path = join(CASES, key, 'results.json');
     const results = readJson(path);
     const plan = readJson(join(CASES, key, 'cases.json'));
     if (!results || !plan || mtime(path) < job.startedAt) continue;
     results.planDigest = planDigest(plan);
+    keepVerdicts(job.before?.[key], results, plan);
     writeFileSync(path, JSON.stringify(results, null, 2) + '\n');
   }
 };
@@ -482,7 +500,7 @@ const runProcess = (job, command, args, streamJson) => {
   child.on('close', (code) => {
     job.state = code === 0 ? 'done' : 'failed';
     job.endedAt = new Date().toISOString();
-    if (code === 0 && job.action === 'test') stampPlanDigest(job);
+    if (code === 0 && job.action === 'test') afterTestRun(job);
     emit({ type: 'end', state: job.state, code });
     for (const res of job.listeners) res.end();
     job.listeners.clear();
@@ -570,6 +588,10 @@ const server = createServer(async (req, res) => {
     if ((m = p.match(/^\/api\/stories\/([A-Z0-9-]+)\/manual$/)) && req.method === 'POST' && KEY.test(m[1])) {
       if (busy(m[1]) || sessionBusy()) return send(res, 409, { error: 'Wait for the run to finish' });
       return send(res, 200, recordManual(m[1], await readBody(req)));
+    }
+    if ((m = p.match(/^\/api\/stories\/([A-Z0-9-]+)\/verdict$/)) && req.method === 'POST' && KEY.test(m[1])) {
+      if (busy(m[1]) || sessionBusy()) return send(res, 409, { error: 'Wait for the run to finish' });
+      return send(res, 200, recordVerdict(m[1], await readBody(req)));
     }
     // The tester moved a ticket in Jira by hand: recorded locally until the next Jira check.
     if ((m = p.match(/^\/api\/stories\/([A-Z0-9-]+)\/moved$/)) && req.method === 'POST' && KEY.test(m[1])) {
