@@ -709,7 +709,7 @@ const manualBlock = (k) => {
   if (done && !draft) return `
     <div class="manual" data-case="${esc(k.id)}">
       <div class="manual-done">${statePill(done.result)}<span class="small muted">by ${esc(done.tester ?? 'you')}, ${esc(fmt(done.at))}</span>
-        <button class="linkish" data-manual="edit" ${isRunning(story.key) ? 'disabled' : ''}>Change</button></div>
+        <button class="edit-btn" data-manual="edit" ${isRunning(story.key) ? 'disabled' : ''}>Change</button></div>
       ${done.note ? `<p class="manual-note">${esc(done.note)}</p>` : ''}
     </div>`;
   const d = draft ?? { result: null, note: '' };
@@ -1020,7 +1020,7 @@ const sideReport = (el) => {
       <article class="post" data-where="${esc(`Jira ${n + 1}: ${KIND[j.kind][1]}${j.title ? ` (${j.title})` : j.meta ? ` (${j.meta})` : ''}`)}">
         <header class="post-head"><span class="post-icon post-${j.kind}">${icon(KIND[j.kind][0])}</span>
           <div><div class="post-kind">${n + 1}. ${KIND[j.kind][1]}${j.title && j.meta ? ` · ${esc(j.meta)}` : ''}</div><div class="post-title">${esc(j.title ?? (j.meta ? j.meta[0].toUpperCase() + j.meta.slice(1) : KIND[j.kind][1]))}</div></div>
-          ${editable && editing !== `jira-${n}` ? `<button class="linkish post-edit" data-edit="jira-${n}">Edit</button>` : ''}</header>
+          ${editable && editing !== `jira-${n}` ? `<button class="edit-btn post-edit" data-edit="jira-${n}">Edit</button>` : ''}</header>
         ${editing === `jira-${n}`
           ? `<div class="post-editor"><textarea id="report-edit" data-edit="jira-${n}" rows="${Math.min(24, j.raw.split('\n').length + 2)}">${esc(j.raw)}</textarea>
             <p class="small muted">Markdown, posted as you leave it${j.kind === 'bug' ? '. The <code>**Summary:**</code> line is the Bug\'s title' : ''}.</p>
@@ -1043,7 +1043,7 @@ const sideReport = (el) => {
                 : appended(c.from, c.to)
                 ? `<span class="muted">${esc(c.from)}</span><span class="added">${icon('check')}<span>Adds a line: <b>${esc(appended(c.from, c.to))}</b></span></span>`
                 : `${c.from && !/^\(?empty\)?$/i.test(c.from) ? `<s>${esc(c.from)}</s> ${icon('back', 'flip')} ` : ''}<b>${esc(c.to)}</b>`}
-                ${editable && c.to !== null && editing !== `cell-${ri}-${ci}` ? `<button class="linkish cell-edit" data-edit="cell-${ri}-${ci}">Edit</button>` : ''}
+                ${editable && c.to !== null && editing !== `cell-${ri}-${ci}` ? `<button class="edit-btn cell-edit" data-edit="cell-${ri}-${ci}" title="Edit the new value">Edit</button>` : ''}
                 ${c.needs && !posted ? `<label class="perm"><input type="checkbox" value="${esc(c.cell)}"> Allow overwriting ${esc(c.cell)}</label>` : ''}</span>
             </div>`).join('')}</div>
         </article>`).join('')}
