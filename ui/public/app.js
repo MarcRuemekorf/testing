@@ -111,6 +111,9 @@ const renderSettings = () => {
         ? `${esc(session.topic)} <span class="muted">· ${session.stories.length} stories · started ${esc(fmt(session.startedAt))}</span>`
         : '<span class="muted">No session</span>', '<button type="button" id="settings-session" class="small-btn quiet">New session</button>')}
     </ul>
+    ${overview.archived?.length ? `<h3 class="settings-group">Archived stories</h3>
+    <ul class="settings-list">${overview.archived.map(a => settingRow('inbox', esc(a.key), `${esc(a.summary)} <span class="muted">· archived ${esc(fmt(a.archivedAt))}</span>`,
+      `<button type="button" class="small-btn quiet" data-restore="${esc(a.key)}">Restore</button>`)).join('')}</ul>` : ''}
     <h3 class="settings-group">Connections</h3>
     <ul class="settings-list">
       ${(() => {
@@ -126,6 +129,9 @@ const renderSettings = () => {
     </ul>
     <p class="settings-note">${icon('info')}<span>To switch tester, run <code>/setup</code> in Claude Code.</span></p>`;
   $('settings-session').onclick = () => { settings.close(); openSession('form'); };
+  $('settings-body').querySelectorAll('[data-restore]').forEach(b => b.onclick = async () => {
+    try { await api(`/api/archive/${b.dataset.restore}/restore`, { method: 'POST' }); await loadOverview(); renderSettings(); render(); } catch (e) { alert(e.message); }
+  });
   const renew = $('settings-renew');
   if (renew) renew.onclick = async () => {
     try { await api('/api/qa-access', { method: 'POST' }); await refresh(); } catch (e) { alert(e.message); }
@@ -320,8 +326,13 @@ const GROUPS = [
   { id: 'prepare', title: 'To prepare', match: s => s.stage === 'collected' },
   { id: 'stuck', title: 'Manual tests', match: s => !s.next.action && ['prepared', 'tested'].includes(s.stage) },
   { id: 'done', title: 'Done', match: s => ['reported', 'skipped'].includes(s.stage) },
+  // Claimed by another tester since it was collected: theirs to test and report, so only shown here.
+  { id: 'other', title: 'Not yours', match: s => s.owner?.state === 'other' },
 ];
-const PRIORITY = ['move', 'act', 'prepare', 'stuck', 'done'];
+const PRIORITY = ['other', 'move', 'act', 'prepare', 'stuck', 'done'];
+// Whose a story's sheet row is now, as a label: another tester's name, or nobody's yet.
+const ownerPill = (o) => o?.state === 'other' ? `<span class="pill warn" title="Sheet row ${esc(o.row)} is on ${esc(o.tester)}'s name">${esc(o.tester)}'s</span>`
+  : o?.state === 'unclaimed' ? `<span class="pill" title="Sheet row ${esc(o.row)} has no tester yet">Unclaimed</span>` : '';
 const groupOf = (s) => PRIORITY.find(id => GROUPS.find(g => g.id === id).match(s)) ?? null;
 // Tickets to move that have no story folder (tested before this checkout) still get a row.
 const withJiraOnly = (stories) => [...stories, ...(overview.jira?.toMove ?? []).filter(m => !stories.some(s => s.key === m.key))
@@ -363,7 +374,7 @@ const renderInbox = () => {
       <a class="item ${story?.key === s.key ? 'on' : ''}" href="#/${esc(s.key)}">
         <div class="item-top">
           <span class="key">${esc(s.key)}</span>
-          <span class="flags">${isRunning(s.key) ? '<span class="pill accent">Running</span>' : ''}${jiraRetest(s.key) ? '<span class="pill info">Retest</span>' : ''}${jiraFlag(s.key) ? `<span class="pill warn" title="${esc(jiraFlag(s.key).flag)}">Check Jira</span>` : ''}${statePill(s.rowState, s.rowPartial)}</span>
+          <span class="flags">${ownerPill(s.owner)}${isRunning(s.key) ? '<span class="pill accent">Running</span>' : ''}${jiraRetest(s.key) ? '<span class="pill info">Retest</span>' : ''}${jiraFlag(s.key) ? `<span class="pill warn" title="${esc(jiraFlag(s.key).flag)}">Check Jira</span>` : ''}${statePill(s.rowState, s.rowPartial)}</span>
         </div>
         <div class="desc">${esc(s.summary)}</div>
         <div class="item-foot">${itemFoot(s)}</div>
@@ -534,6 +545,12 @@ const renderDetail = () => {
   const accounts = [...new Set((c?.cases ?? []).map(k => k.testData?.credential).filter(Boolean))];
   const canRun = c && e2e > 0;
   const qaOk = overview.qaAccess.valid;
+  // Another tester claimed the row since collect: read-only, with Archive as the way out.
+  const o = story.owner, locked = o?.state === 'other';
+  const ownerAlert = locked
+    ? `<div class="alert alert-warn">${icon('alert')}<div><b>This is ${esc(o.tester)}'s story now.</b> Sheet row ${esc(o.row)} is on ${esc(o.tester)}'s name (checked ${esc(fmt(o.checkedAt))}), so testing and reporting it is theirs: the pipeline won't run, post or write anything for it. If you found something worth knowing, tell ${esc(o.tester)} yourself.
+        <div class="buttons"><button class="primary" data-archive>${icon('inbox')} Archive</button></div></div></div>`
+    : o?.state === 'unclaimed' ? `<div class="alert alert-info">${icon('info')}<div><b>Nobody's name is on sheet row ${esc(o.row)} yet.</b> Put yours in the Tester column before you test it, so no one else picks it up.</div></div>` : '';
   const acs = c?.story?.acceptanceCriteria ?? src.acceptanceCriteria ?? [];
   detailEl.innerHTML = `
     <a class="back" href="#/">${icon('back')} Stories</a>
@@ -548,7 +565,8 @@ const renderDetail = () => {
         ${jiraUrl(story.key) ? `<a href="${esc(jiraUrl(story.key))}" target="_blank" rel="noopener" class="ext">Open in Jira ${icon('external')}</a>` : ''}
       </div>
       ${jiraLine()}
-      <div class="actions">
+      ${ownerAlert}
+      <div class="actions"${locked ? ' style="display:none"' : ''}>
         ${!c ? `<button class="primary" data-action="prepare" ${running ? 'disabled' : ''}>${icon('prepare')} Prepare test plan</button>` : ''}
         ${canRun && story.rerun?.ok ? `<button class="primary" data-action="rerun" ${running || !qaOk ? 'disabled' : ''} title="Runs the existing tests without Claude">${icon('refresh')} Run tests again</button>`
         : canRun ? `<button class="primary" data-action="test" ${running || !qaOk ? 'disabled' : ''}>${icon(story.results ? 'refresh' : 'play')} ${story.results ? 'Run tests again' : 'Run tests'}</button>` : ''}
@@ -600,6 +618,8 @@ const renderDetail = () => {
   detailEl.querySelectorAll('[data-action]').forEach(b => b.onclick = () => b.dataset.action === 'test-judge' ? runAction('test', { judge: true }) : runAction(b.dataset.action));
   detailEl.querySelectorAll('[data-jira-check]').forEach(b => b.onclick = () => { sideTab = 'activity'; checkOne(); });
   detailEl.querySelectorAll('.manual').forEach(bindManual);
+  const archive = detailEl.querySelector('[data-archive]');
+  if (archive) archive.onclick = () => archiveStory(story.key);
   bindPlanQuestions();
 };
 
@@ -713,6 +733,10 @@ const manualBlock = (k) => {
   // An e2e case without a run has nothing to disagree with yet.
   if (e2e && !run) return '';
   const done = manualOf(k);
+  // Another tester's story: a result already given is shown, nothing can be changed.
+  if (story.owner?.state === 'other') return done ? `
+    <div class="manual"><div class="manual-done">${e2e ? '<span class="small muted">Your verdict</span>' : ''}${statePill(done.result)}<span class="small muted">by ${esc(done.tester ?? 'you')}, ${esc(fmt(done.at))}</span></div>
+      ${done.note ? `<p class="manual-note">${esc(done.note)}</p>` : ''}</div>` : '';
   const draft = manualDrafts.get(k.id);
   const runSaid = run ? `<span class="small muted">${done ? 'Run said' : 'Run'}</span>${statePill(run.sheetState ?? run.status)}` : '';
   if (done && !draft) return `
@@ -788,6 +812,7 @@ const skipButton = `<button data-skip="ask" title="For a story that needs no rep
 const nextCard = () => {
   const r = story.results;
   if (isRunning(story.key)) return `<div class="next-card"><div class="label">Running</div><div class="what">A run is in progress</div><div class="buttons"><button data-tab="activity">${icon('tool')} Watch the run</button></div></div>`;
+  if (story.owner?.state === 'other') return '';
   const a = story.next.action;
   if (skipFor === story.key && ['report-draft', 'report-post'].includes(a)) return `<div class="next-card"><div class="label">Skip report</div><div class="what">Why does this story need no report?</div>
     <input class="skip-reason" id="skip-reason" maxlength="500" placeholder="For example: tested and recorded under MAK-123">
@@ -816,6 +841,16 @@ const nextCard = () => {
   }
   return '';
 };
+
+// Moves the story folder to test-cases/.archive/: out of the inbox, restorable from Settings.
+const archiveStory = (key) => ask({
+  title: `Archive ${key}?`,
+  body: `<p>It leaves your inbox. Its test plan, results and report stay in <code>test-cases/.archive/${esc(key)}</code>, and Settings can restore it.</p><p class="small muted">Nothing changes in Jira or the sheet.</p>`,
+  ok: 'Archive', okIcon: 'inbox',
+}).then(async (yes) => {
+  if (!yes) return;
+  try { await api(`/api/stories/${key}/archive`, { method: 'POST' }); location.hash = '#/'; await refresh(); } catch (e) { alert(e.message); }
+});
 
 const markMoved = async (what) => {
   const undo = what === 'undo';
@@ -1020,7 +1055,8 @@ const sideReport = (el) => {
   const answered = r.questions.filter(q => answers[qText(q)]?.trim()).length;
   const open = r.questions.length;
   // The tester edits the open draft in place: one Jira post or sheet cell at a time.
-  const editable = !posted && !busy;
+  const locked = story.owner?.state === 'other';
+  const editable = !posted && !busy && !locked;
   const editing = editable && reportEditing?.key === story.key ? reportEditing.id : null;
   el.innerHTML = `
     ${postOutcome(posted)}
@@ -1073,8 +1109,9 @@ const sideReport = (el) => {
 
     ${r.notes.length ? `<details class="notes" data-where="Notes (not posted)"><summary>Notes for you (not posted)</summary><div class="md">${markdown(r.notes.join('\n\n'))}</div></details>` : ''}
 
-    ${!posted && story.manualOpen ? `<div class="approve-bar"><div class="alert alert-warn">${icon('alert')}<div><b>${plural(story.manualOpen, 'manual case')} without a result.</b> Every case needs a result before the sheet and Jira are updated. Record ${story.manualOpen > 1 ? 'them' : 'it'} in the test plan, then redraft.</div></div></div>` : ''}
-    ${!posted && !story.manualOpen ? `<div class="approve-bar">
+    ${!posted && locked ? `<div class="approve-bar"><div class="alert alert-warn">${icon('alert')}<div><b>Not posted: this is ${esc(story.owner.tester)}'s story now.</b> The draft stays here for reference; archive the story to clear it from your inbox.</div></div></div>` : ''}
+    ${!posted && !locked && story.manualOpen ? `<div class="approve-bar"><div class="alert alert-warn">${icon('alert')}<div><b>${plural(story.manualOpen, 'manual case')} without a result.</b> Every case needs a result before the sheet and Jira are updated. Record ${story.manualOpen > 1 ? 'them' : 'it'} in the test plan, then redraft.</div></div></div>` : ''}
+    ${!posted && !locked && !story.manualOpen ? `<div class="approve-bar">
       ${cells.some(c => c.needs) ? '<p class="small muted">A cell that already holds a value keeps it unless you allow overwriting it above.</p>' : ''}
       ${feedbackList()}
       ${open ? `<p class="small muted">Approve & post is available once no questions are open.</p>` : ''}

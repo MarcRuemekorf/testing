@@ -22,6 +22,14 @@ To act on what it shows, the user runs the stage it suggests.
 `session.stories`, plus story folders that aren't in the session (from an
 earlier session), listed separately. With `all`, every row with a test
 result in the sheet, for the sheet-vs-Jira check only (step 6).
+Folders in `test-cases/.archive/` are archived by the tester: leave them
+out.
+
+**Not yours**: a story whose sheet row now holds another tester's name
+(claimed after it was collected) is theirs. Read the Tester cell of every
+listed story's row, list these under "Not yours" with the tester, and
+suggest archiving them in the testing UI. Never suggest testing,
+reporting or moving them.
 
 ## Steps
 

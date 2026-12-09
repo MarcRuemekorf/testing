@@ -89,6 +89,11 @@ How the scope resolves:
     to take it over, agree it with that tester and change the name in the
     sheet, then run collect again. The sheet decides who tests a row, so
     collect offers no way around it.
+- **Archived stories**: a story with a folder in `test-cases/.archive/`
+  was archived by the tester in the testing UI. Leave it out of a topic
+  collect or sync and name it. Collect it only when its key is given, and
+  then ask the tester to restore it in the UI first, so its earlier work
+  comes back instead of a fresh folder.
 - **Check the Jira assignee too.** A story (or, for a sub-task row, the
   sub-task) assigned in Jira to **another tester** is left out like a row
   with someone else's name, even when its sheet row is empty. The testers

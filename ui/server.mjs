@@ -2,7 +2,7 @@
 // and results, and buttons that run the pipeline's skills through Claude Code (headless).
 // Binds to 127.0.0.1 only: test-cases/ holds account data and is never served elsewhere.
 import { createServer } from 'node:http';
-import { readFileSync, existsSync, readdirSync, statSync, mkdirSync, writeFileSync, appendFileSync, utimesSync } from 'node:fs';
+import { readFileSync, existsSync, readdirSync, statSync, mkdirSync, writeFileSync, appendFileSync, utimesSync, renameSync } from 'node:fs';
 import { join, extname, dirname } from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
@@ -145,6 +145,33 @@ const skipReport = (key, { reason, undo }) => {
   return readStory(key, true);
 };
 
+// Whose the story's sheet row is now, from the last sync (owners in .status.json): "mine" when the
+// tester's name is in the Tester cell (alone or among several, as collect counts it), "other" for
+// another tester's name, "unclaimed" when empty. Null when the sync hasn't checked it.
+const ownerOf = (key, status = readJson(join(CASES, '.status.json')), me = readJson(join(CASES, 'config.json'))?.tester) => {
+  const o = status?.owners?.[key];
+  if (!o) return null;
+  const names = String(o.tester ?? '').split(/\s*(?:&|,|\/|\+|\band\b|\ben\b)\s*/i).map(n => n.trim().toLowerCase()).filter(Boolean);
+  const state = !names.length ? 'unclaimed' : me && names.includes(me.toLowerCase()) ? 'mine' : 'other';
+  return { ...o, state, checkedAt: status.ownersCheckedAt ?? status.checkedAt ?? null };
+};
+// A story on another tester's name is theirs: the pipeline only shows it, and offers to archive it.
+const lockedBy = (key) => { const o = ownerOf(key); return o?.state === 'other' ? o.tester : null; };
+
+// Archiving moves a story folder out of the inbox into test-cases/.archive/, and restoring moves it back.
+const ARCHIVE = join(CASES, '.archive');
+const archiveStory = (key, restore) => {
+  const [from, to] = restore ? [join(ARCHIVE, key), join(CASES, key)] : [join(CASES, key), join(ARCHIVE, key)];
+  if (!existsSync(from)) throw new Error(`${key} isn't ${restore ? 'archived' : 'in the inbox'}`);
+  if (existsSync(to)) throw new Error(`${key} is already ${restore ? 'in the inbox' : 'archived'}: move one of them by hand`);
+  mkdirSync(dirname(to), { recursive: true });
+  renameSync(from, to);
+  return { ok: true };
+};
+const listArchived = () => existsSync(ARCHIVE) ? readdirSync(ARCHIVE).filter(d => KEY.test(d)).map(key => ({
+  key, summary: parseSource(readText(join(ARCHIVE, key, 'source.md')))?.summary ?? '', archivedAt: mtime(join(ARCHIVE, key)),
+})) : [];
+
 const readStory = (key, full = false) => {
   const dir = join(CASES, key);
   const sourceText = readText(join(dir, 'source.md'));
@@ -168,7 +195,8 @@ const readStory = (key, full = false) => {
   s.manualOpen = manualOpen(s);
   s.reportedEarly = Boolean(s.report?.posted) && s.manualOpen > 0;
   s.rowPartial = Boolean(s.results?.row) && s.manualOpen > 0 && !s.reportedEarly;
-  s.next = nextStep(s);
+  s.owner = ownerOf(key);
+  s.next = s.owner?.state === 'other' ? { label: `${s.owner.tester}'s row: archive it`, action: null } : nextStep(s);
   if (full) s.sourceText = sourceText;
   return s;
 };
@@ -179,7 +207,7 @@ const listStories = () => {
     const s = readStory(key);
     const cases = s.cases?.cases ?? [];
     return {
-      key, stage: s.stage, next: s.next,
+      key, stage: s.stage, next: s.next, owner: s.owner,
       summary: s.source?.summary ?? s.cases?.story?.summary ?? '',
       status: s.source?.status ?? null, tier: s.source?.tier ?? null, lane: s.source?.lane ?? s.source?.status ?? null, sheetRows: s.source?.sheetRows ?? [],
       topic: s.cases?.session?.topic ?? s.source?.session?.match(/topic (.*)$/)?.[1] ?? null,
@@ -212,6 +240,7 @@ const overview = () => {
     session: config?.session ? { topic: config.session.topic, stories: config.session.stories, startedAt: config.session.startedAt } : null,
     qaAccess: qaAccess(),
     stories: listStories(),
+    archived: listArchived(),
     jira: readJson(join(CASES, '.status.json')),
     moves: readJson(join(CASES, '.moves.json')) ?? {},
     scope: readJson(join(CASES, '.scope.json')),
@@ -340,11 +369,13 @@ ACTIONS.prepare = (keys) => ({
 });
 
 // Sync: collect the session's topic again, then the Jira half of /status into .status.json.
-const STATUS_JSON = `{ "checkedAt": "<ISO>", "statuses": { "<KEY>": "<current Jira status>" }, "toMove": [{ "key", "summary", "tab", "row", "result", "testDate", "jira", "moveTo" }], "retest": [{ "key", "tab", "row", "result", "testDate", "jira" }], "noMove": [{ "key", "tab", "row", "result" }], "flags": [{ "key", "tab", "row", "tester", "sheet", "jira", "flag" }] }`;
+const STATUS_JSON = `{ "checkedAt": "<ISO>", "statuses": { "<KEY>": "<current Jira status>" }, "toMove": [{ "key", "summary", "tab", "row", "result", "testDate", "jira", "moveTo" }], "retest": [{ "key", "tab", "row", "result", "testDate", "jira" }], "noMove": [{ "key", "tab", "row", "result" }], "flags": [{ "key", "tab", "row", "tester", "sheet", "jira", "flag" }], "owners": { "<KEY>": { "tab", "row", "tester": "<the Tester cell as it is now, empty string when empty>" } }, "ownersCheckedAt": "<ISO>" }`;
+// Whose each story is now: the inbox locks stories whose row another tester has claimed since collect.
+const OWNERS = `Also fill "owners": for every story folder in test-cases/ (folders named by a story key; not .archive), the Tester cell of its sheet row as it is now, read with one range read of the key and Tester columns. Leave out keys without a row; take the first row when a key has several. Set "ownersCheckedAt" to the time you read it.`;
 ACTIONS.sync = (topic) => ({
   title: `Sync session ${topic}`,
   prompt: `/collect topic:"${topic}"`,
-  system: `${HEADLESS} This is a sync of the current session, started by the tester from the testing UI. Collect the topic "${topic}" again and add to the current session: don't start a new one and don't ask to confirm the scope, the tester confirmed it in advance. Only when it would add more than 10 stories that aren't in the session yet, stop before collecting and list them. Afterwards, do step 6 of .claude/skills/status/SKILL.md ("To move in Jira" and the other sheet-vs-Jira flags, for every row of the session's tester with a result) and write the findings to test-cases/.status.json as ${STATUS_JSON}, with dates as DD-MM-YYYY. Read only: never write to the sheet or Jira. End with a short summary: stories added, criteria that changed, tickets to move.`,
+  system: `${HEADLESS} This is a sync of the current session, started by the tester from the testing UI. Collect the topic "${topic}" again and add to the current session: don't start a new one and don't ask to confirm the scope, the tester confirmed it in advance. Only when it would add more than 10 stories that aren't in the session yet, stop before collecting and list them. Afterwards, do step 6 of .claude/skills/status/SKILL.md ("To move in Jira" and the other sheet-vs-Jira flags, for every row of the session's tester with a result) and write the findings to test-cases/.status.json as ${STATUS_JSON}, with dates as DD-MM-YYYY. ${OWNERS} Read only: never write to the sheet or Jira. End with a short summary: stories added, criteria that changed, tickets to move, and stories now on another tester's name.`,
   allowed: READ_TOOLS, disallowed: WRITE_TOOLS,
 });
 // The Jira half of /status alone, for every row of the tester or for one story: no collect.
@@ -352,8 +383,8 @@ ACTIONS['jira-check'] = (key) => ({
   title: key ? `Check ${key} in Jira` : 'Check Jira',
   prompt: '/status',
   system: `${HEADLESS} Started from the testing UI to refresh Jira statuses only. Do step 6 of the status skill ("To move in Jira" and the other sheet-vs-Jira flags) ${key ? `for ${key} only` : "for every row of the session's tester with a result"}; skip steps 2 to 5 and 7, and collect nothing. ${key
-    ? `Then update test-cases/.status.json (shape ${STATUS_JSON}) for ${key} only: remove ${key} from every list, add what holds now, set "statuses"["${key}"], and set "keyChecks"["${key}"] to the current ISO time. Keep everything else in the file as it is; create the file in that shape if it doesn't exist.`
-    : `Then write test-cases/.status.json as ${STATUS_JSON}, with "statuses" for every row checked; drop "keyChecks".`} Dates as DD-MM-YYYY. Read only: never write to the sheet or Jira. End with one line per ticket that changed.`,
+    ? `Then update test-cases/.status.json (shape ${STATUS_JSON}) for ${key} only: remove ${key} from every list, add what holds now, set "statuses"["${key}"], set "owners"["${key}"] to its row's Tester cell as it is now, and set "keyChecks"["${key}"] to the current ISO time. Keep everything else in the file as it is; create the file in that shape if it doesn't exist.`
+    : `Then write test-cases/.status.json as ${STATUS_JSON}, with "statuses" for every row checked; drop "keyChecks". ${OWNERS}`} Dates as DD-MM-YYYY. Read only: never write to the sheet or Jira. End with one line per ticket that changed.`,
   allowed: READ_TOOLS, disallowed: WRITE_TOOLS,
 });
 
@@ -542,6 +573,18 @@ const server = createServer(async (req, res) => {
     if (req.method === 'POST' && req.headers.origin && req.headers.origin !== `http://127.0.0.1:${PORT}` && req.headers.origin !== `http://localhost:${PORT}`) return send(res, 403, { error: 'origin' });
     if (p === '/api/overview') return send(res, 200, overview());
     let m;
+    // Every action on a story waits while its sheet row is on another tester's name; only archiving it is left.
+    if (req.method === 'POST' && (m = p.match(/^\/api\/stories\/([A-Z0-9-]+)\/(refine|prepare|test|rerun|report-draft|report-post|report-edit|skip-report|manual|verdict)$/)) && KEY.test(m[1])) {
+      const who = lockedBy(m[1]);
+      if (who) return send(res, 409, { error: `${m[1]} is on ${who}'s name in the sheet, so it's theirs to test and report. Archive it instead.` });
+    }
+    if ((m = p.match(/^\/api\/stories\/([A-Z0-9-]+)\/archive$/)) && req.method === 'POST' && KEY.test(m[1])) {
+      if (busy(m[1]) || sessionBusy()) return send(res, 409, { error: 'Wait for the run to finish' });
+      return send(res, 200, archiveStory(m[1], false));
+    }
+    if ((m = p.match(/^\/api\/archive\/([A-Z0-9-]+)\/restore$/)) && req.method === 'POST' && KEY.test(m[1])) {
+      return send(res, 200, archiveStory(m[1], true));
+    }
     if ((m = p.match(/^\/api\/stories\/([A-Z0-9-]+)$/)) && KEY.test(m[1])) {
       if (!existsSync(join(CASES, m[1]))) return send(res, 404, { error: 'not found' });
       return send(res, 200, { ...readStory(m[1], true), jobs: [...jobs.values()].filter(j => j.keys.includes(m[1])).map(publicJob) });
@@ -581,7 +624,7 @@ const server = createServer(async (req, res) => {
       return send(res, 202, startRerun(m[1]));
     }
     if (p === '/api/prepare' && req.method === 'POST') {
-      const keys = [...new Set((await readBody(req)).keys ?? [])].filter(k => KEY.test(k) && existsSync(join(CASES, k, 'source.md')));
+      const keys = [...new Set((await readBody(req)).keys ?? [])].filter(k => KEY.test(k) && existsSync(join(CASES, k, 'source.md')) && !lockedBy(k));
       if (!keys.length) return send(res, 400, { error: 'No collected stories selected' });
       return send(res, 202, startJob(keys, 'prepare'));
     }
