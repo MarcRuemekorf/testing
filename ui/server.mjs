@@ -377,7 +377,7 @@ const STATUS_JSON = `{ "checkedAt": "<ISO>", "statuses": { "<KEY>": "<current Ji
 // Whose each story is now: the inbox locks stories whose row another tester has claimed since collect.
 const OWNERS = `Also fill "owners": for every story folder in test-cases/ (folders named by a story key; not .archive), the Tester cell of its sheet row as it is now, read with one range read of the key and Tester columns. Leave out keys without a row; take the first row when a key has several. Set "ownersCheckedAt" to the time you read it.`;
 ACTIONS.sync = (topic) => ({
-  title: `Sync session ${topic}`,
+  title: `Sync domain ${topic}`,
   prompt: `/collect topic:"${topic}"`,
   system: `${HEADLESS} This is a sync of the current session, started by the tester from the testing UI. Collect the topic "${topic}" again and add to the current session: don't start a new one and don't ask to confirm the scope, the tester confirmed it in advance. Only when it would add more than 10 stories that aren't in the session yet, stop before collecting and list them. Afterwards, do step 6 of .claude/skills/status/SKILL.md ("To move in Jira" and the other sheet-vs-Jira flags, for every row of the session's tester with a result) and write the findings to test-cases/.status.json as ${STATUS_JSON}, with dates as DD-MM-YYYY. ${OWNERS} Read only: never write to the sheet or Jira. End with a short summary: stories added, criteria that changed, tickets to move, and stories now on another tester's name.`,
   allowed: READ_TOOLS, disallowed: WRITE_TOOLS,
@@ -401,7 +401,7 @@ ACTIONS['session-scope'] = (topic) => ({
   allowed: READ_TOOLS, disallowed: WRITE_TOOLS,
 });
 ACTIONS['session-start'] = (topic, keys) => ({
-  title: `Start session ${topic}`,
+  title: `Switch domain to ${topic}`,
   prompt: `/collect topic:"${topic}"`,
   system: `${HEADLESS} The tester confirmed this scope in the testing UI at ${new Date().toISOString()}: ${keys.join(', ')}. Start a new session on topic "${topic}" (it replaces the session block in config.json; story folders stay) and collect exactly these stories. If the scope differs now from that list, stop without collecting and explain. Read only on Jira and the sheet.`,
   allowed: READ_TOOLS, disallowed: WRITE_TOOLS,
@@ -419,6 +419,21 @@ ACTIONS['import-start'] = (topic, keys) => ({
   prompt: `/collect ${keys.join(' ')}`,
   system: `${HEADLESS} The tester confirmed this import in the testing UI at ${new Date().toISOString()}: ${keys.join(', ')}. Add them to the current session (topic "${topic}"): don't start a new session and don't ask to confirm the scope. Take every sheet row of these keys whatever its topic; rows assigned to another tester are still left out. Collect exactly these stories. If the scope differs now from that list, stop without collecting and explain. Read only on Jira and the sheet.`,
   allowed: READ_TOOLS, disallowed: WRITE_TOOLS,
+});
+
+// Collect: the tester puts their own name in the Tester cell of a story's row, the one sheet write outside
+// /report. `expected` is the cell as the UI showed it: when the sheet holds something else now, nothing is written.
+ACTIONS.claim = (key, { tester, owner }) => ({
+  title: `Put ${tester}'s name on ${key}`,
+  prompt: `Claim the sheet row of ${key} for ${tester}.`,
+  system: `${HEADLESS} The tester confirmed in the testing UI at ${new Date().toISOString()} that their name goes in the Tester cell of ${key}'s sheet row: tab "${owner.tab}", row ${owner.row}. Read test-cases/config.json for the sheet id and that tab's column mapping (columns.tester names the Tester header). Then:
+1. Read the header row and row ${owner.row} of that tab with get_values. Check that the row's key cell is ${key}, and that the Tester cell holds exactly ${JSON.stringify(owner.tester)}${owner.tester ? '' : ' (empty)'}. If either differs, stop without writing and say what the sheet holds now.
+2. Write ${JSON.stringify(tester)} to that one cell with update_values (USER_ENTERED), and nothing else: no other cell, no formatting.
+3. Read the cell back. If it doesn't hold ${JSON.stringify(tester)}, say so.
+4. In test-cases/.status.json, set "owners"["${key}"] to { "tab": ${JSON.stringify(owner.tab)}, "row": ${owner.row}, "tester": <the value read back> }, keeping everything else in the file as it is.
+Never write to Jira. End with one line: the cell, what it held, and what it holds now.`,
+  allowed: [...READ_TOOLS, 'mcp__claude_ai_Google_Sheets__update_values'],
+  disallowed: WRITE_TOOLS.filter(t => t !== 'mcp__claude_ai_Google_Sheets__update_values'),
 });
 
 // The tester's answers to the plan's open questions, applied by /refine without asking.
@@ -650,6 +665,15 @@ const server = createServer(async (req, res) => {
       writeFileSync(join(CASES, '.moves.json'), JSON.stringify(moves, null, 2) + '\n');
       return send(res, 200, { ok: true });
     }
+    if ((m = p.match(/^\/api\/stories\/([A-Z0-9-]+)\/claim$/)) && req.method === 'POST' && KEY.test(m[1])) {
+      const owner = ownerOf(m[1]), tester = readJson(join(CASES, 'config.json'))?.tester;
+      if (!tester) return send(res, 400, { error: 'No tester set: run /setup' });
+      if (!owner || owner.state === 'mine') return send(res, 400, { error: `${m[1]} has no row to put your name on` });
+      // The UI confirmed what it showed; a newer Jira check that changed the owner asks again.
+      if ((await readBody(req)).expected !== owner.tester) return send(res, 409, { error: 'The Tester cell changed since this page loaded: check it again' });
+      if (jiraBusy()) return send(res, 409, { error: 'Wait for the Jira check or sync to finish' });
+      return send(res, 202, startJob([m[1]], 'claim', { tester, owner }));
+    }
     if ((m = p.match(/^\/api\/stories\/([A-Z0-9-]+)\/jira-check$/)) && req.method === 'POST' && KEY.test(m[1])) {
       if (jiraBusy()) return send(res, 409, { error: 'A Jira check or sync is already running' });
       return send(res, 202, startJob([m[1]], 'jira-check'));
@@ -660,7 +684,7 @@ const server = createServer(async (req, res) => {
     }
     if (p === '/api/sync' && req.method === 'POST') {
       const topic = readJson(join(CASES, 'config.json'))?.session?.topic;
-      if (!topic) return send(res, 400, { error: 'No session to sync: start one first' });
+      if (!topic) return send(res, 400, { error: 'No domain to sync: pick one in Settings first' });
       return send(res, 202, startSessionJob('sync', topic));
     }
     if (p === '/api/session/scope' && req.method === 'POST') {
@@ -685,7 +709,7 @@ const server = createServer(async (req, res) => {
     }
     if (p === '/api/session/start' && req.method === 'POST') {
       const scope = readJson(join(CASES, '.scope.json'));
-      if (scope?.mode === 'import') return send(res, 400, { error: 'Check the scope of the new session first' });
+      if (scope?.mode === 'import') return send(res, 400, { error: 'Check the scope of the new domain first' });
       const keys = [...new Set((await readBody(req)).keys ?? [])].filter(k => KEY.test(k) && scope?.stories?.some(s => s.key === k));
       if (!scope || !keys.length) return send(res, 400, { error: 'Check the scope first' });
       return send(res, 202, startSessionJob('session-start', scope.topic, keys));

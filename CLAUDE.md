@@ -16,5 +16,5 @@ Jira stories are tested in four stages. Each stage is a project skill and hands 
 
 Connections:
 - Jira: one local MCP server per company, `atlassian-<company>` (`https://mcp.atlassian.com/v2/mcp`), each signed in via `/mcp` to that company's site only. `jira.server`, `jira.site`, and `jira.cloudId` in `config.json` (set by `/setup`) decide which one the pipeline uses. Never use another company's server or the `claude_ai_Atlassian` connector.
-- Google Sheets: the claude.ai Google Sheets connector (`mcp__claude_ai_Google_Sheets__*`). Only `/report` writes to it, to the confirmed target cells.
+- Google Sheets: the claude.ai Google Sheets connector (`mcp__claude_ai_Google_Sheets__*`). Only `/report` writes to it, to the confirmed target cells. The one exception is the UI's Collect button on a story's page: after the tester confirms, it writes the tester's name to that story's Tester cell, and only when the cell still holds what the UI showed (empty, or another tester's name the tester agreed to take over).
 - `test-cases/config.json` holds the sheet, the tester, its column mapping (including tester, topic, and result columns), the instruction ranges, and the current session. `context.md` holds the recording rules. Both are git-ignored.

@@ -108,9 +108,9 @@ const renderSettings = () => {
     <h3 class="settings-group">Testing</h3>
     <ul class="settings-list">
       ${settingRow('user', 'Tester', esc(overview.tester ?? 'Not set'))}
-      ${settingRow('layers', 'Session', session
+      ${settingRow('layers', 'Domain', session
         ? `${esc(session.topic)} <span class="muted">· ${session.stories.length} stories · started ${esc(fmt(session.startedAt))}</span>`
-        : '<span class="muted">No session</span>', '<button type="button" id="settings-session" class="small-btn quiet">New session</button>')}
+        : '<span class="muted">None yet</span>', '<button type="button" id="settings-session" class="small-btn quiet">Change domain</button>')}
     </ul>
     ${(() => {
       const done = withJiraOnly(overview.stories).filter(s => placeOf(s).group === 'finished').sort((a, b) => b.key.localeCompare(a.key, undefined, { numeric: true }));
@@ -168,11 +168,11 @@ const sessionDlg = $('session');
 let sessionView = { mode: 'form' };
 let sessionStream = null;
 const JOB_TEXT = {
-  sync: ['Syncing the session', 'Collects the topic again and checks the sheet against Jira. Reads only: nothing is written to Jira or the sheet.'],
-  'session-scope': ['Checking the scope', 'Reads the sheet and Jira to see which stories the topic covers. Nothing is collected yet.'],
-  'session-start': ['Starting the session', 'Collects the stories you confirmed.'],
+  sync: ['Syncing the domain', 'Collects the domain again and checks the sheet against Jira. Reads only: nothing is written to Jira or the sheet.'],
+  'session-scope': ['Checking the scope', 'Reads the sheet and Jira to see which stories the domain covers. Nothing is collected yet.'],
+  'session-start': ['Switching domain', 'Collects the stories you confirmed.'],
   'import-scope': ['Looking up the tickets', 'Reads Jira and the sheet to find the tickets and their rows. Nothing is collected yet.'],
-  'import-start': ['Importing the tickets', 'Collects the tickets you confirmed into the session.'],
+  'import-start': ['Importing the tickets', 'Collects the tickets you confirmed into the domain.'],
 };
 const openSession = (mode) => {
   const job = sessionJob();
@@ -228,12 +228,12 @@ const renderSession = () => {
   if (v.mode === 'scope' && overview.scope) {
     const sc = overview.scope;
     const importing = sc.mode === 'import';
-    $('session-title').textContent = importing ? `Import into ${sc.topic}` : `New session: ${sc.topic}`;
+    $('session-title').textContent = importing ? `Import into ${sc.topic}` : `Change domain to ${sc.topic}`;
     const stories = sc.stories ?? [];
     const known = new Set(overview.stories.map(x => x.key));
     body.innerHTML = `
-      <p class="small muted">Looked up ${esc(fmt(sc.checkedAt))}. ${importing ? 'The tickets join the current session. A ticket already in the inbox is collected again, with its latest criteria.'
-        : overview.session ? `Starting replaces the current session (${esc(overview.session.topic)}); its story folders stay.` : ''}</p>
+      <p class="small muted">Looked up ${esc(fmt(sc.checkedAt))}. ${importing ? `The tickets join ${esc(overview.session?.topic ?? 'the current domain')}. A ticket already in the inbox is collected again, with its latest criteria.`
+        : overview.session ? `This replaces ${esc(overview.session.topic)} as your domain; its stories stay in the inbox.` : ''}</p>
       ${(() => {
         // Keys asked for that came back as another ticket (such as a sub-task listed as its parent).
         if (!importing) return '';
@@ -246,14 +246,14 @@ const renderSession = () => {
       ${stories.length ? `<ul class="scope-list">${stories.map(st => `
         <li><label><input type="checkbox" class="scope-pick" value="${esc(st.key)}" checked>
           <span><b class="key">${esc(st.key)}</b> ${esc(st.summary ?? '')}<span class="small muted"> · ${esc(st.status ?? '')}${st.rows?.length ? ` · row ${esc(st.rows.join(', '))}` : ' · no sheet row'}${known.has(st.key) ? ' · already in the inbox' : ''}</span></span></label></li>`).join('')}</ul>`
-        : '<p>No stories found for this topic.</p>'}
+        : '<p>No stories found for this domain.</p>'}
       ${sc.missingName?.length ? `<div class="alert alert-warn">${icon('alert')}<div><b>Your name is missing</b> on ${sc.missingName.map(r => `row ${esc(r.row)} (${esc(r.key)})`).join(', ')}. Add it in the sheet before reporting.</div></div>` : ''}
       ${sc.othersRows?.length ? `<div class="alert alert-info">${icon('info')}<div><b>Left out, assigned to someone else:</b> ${sc.othersRows.map(r => `${esc(r.key)} (row ${esc(r.row)}, ${esc(r.tester)})`).join(', ')}. To take one over, agree it with them and change the name in the sheet.</div></div>` : ''}
       ${sc.skipped?.length ? `<p class="small muted">Skipped: ${sc.skipped.map(r => `${esc(r.key)} (${esc(r.reason)})`).join(', ')}</p>` : ''}
       ${sc.notes ? `<p class="small">${esc(sc.notes)}</p>` : ''}
       <div class="dialog-actions">
-        <button type="button" id="scope-back">${importing ? 'Change tickets' : 'Change topic'}</button>
-        ${stories.length ? `<button type="button" class="primary" id="scope-start">${icon(importing ? 'import' : 'play')} ${importing ? 'Import' : 'Start session with'} <span id="scope-n">${stories.length}</span> ${importing ? 'tickets' : 'stories'}</button>` : ''}
+        <button type="button" id="scope-back">${importing ? 'Change tickets' : 'Change domain'}</button>
+        ${stories.length ? `<button type="button" class="primary" id="scope-start">${icon(importing ? 'import' : 'play')} ${importing ? 'Import' : 'Switch with'} <span id="scope-n">${stories.length}</span> ${importing ? 'tickets' : 'stories'}</button>` : ''}
       </div>`;
     const picks = () => [...body.querySelectorAll('.scope-pick:checked')].map(i => i.value);
     body.querySelectorAll('.scope-pick').forEach(c => c.onchange = () => { $('scope-n').textContent = picks().length; $('scope-start').disabled = !picks().length; });
@@ -268,7 +268,7 @@ const renderSession = () => {
     return;
   }
   if (v.mode === 'import') {
-    $('session-title').textContent = `Import tickets into ${overview.session?.topic ?? 'the session'}`;
+    $('session-title').textContent = `Import tickets into ${overview.session?.topic ?? 'the domain'}`;
     body.innerHTML = `
       <form id="import-form" class="topic-form">
         <label for="import-keys">Ticket keys or Jira links</label>
@@ -294,12 +294,12 @@ const renderSession = () => {
     area.focus();
     return;
   }
-  $('session-title').textContent = 'New session';
+  $('session-title').textContent = 'Change domain';
   body.innerHTML = `
     <form id="topic-form" class="topic-form">
-      <label for="topic">Topic</label>
-      <input id="topic" name="topic" required autocomplete="off" value="${esc(v.topic ?? '')}" placeholder="A feature area, release or epic, as the sheet names it">
-      <p class="small muted">Collects every sheet row with this topic. Rows assigned to another tester are left out. You see the scope before anything is collected.</p>
+      <label for="topic">Domain</label>
+      <input id="topic" name="topic" required autocomplete="off" value="${esc(v.topic ?? '')}" placeholder="As the sheet's Domain column names it, such as Account">
+      <p class="small muted">Collects every sheet row in this domain. Rows assigned to another tester are left out. You see the scope before anything is collected.</p>
       <div class="dialog-actions"><button type="submit" class="primary">${icon('review')} Check the scope</button></div>
     </form>`;
   $('topic-form').onsubmit = async (ev) => {
@@ -554,7 +554,7 @@ const renderDetail = () => {
         </div>
         ${jiraLine()}
       </section>
-      <div class="alert alert-info">${icon('info')}<div><b>Not collected in this checkout.</b> The sheet has a result for it, but there's no test plan, test run or report here yet. To test it from the UI, <b>Import it</b>: the ticket is collected into the session and gets its own page with Prepare and Run tests.</div></div>
+      <div class="alert alert-info">${icon('info')}<div><b>Not collected in this checkout.</b> The sheet has a result for it, but there's no test plan, test run or report here yet. To test it from the UI, <b>Import it</b>: the ticket is collected into your domain and gets its own page with Prepare and Run tests.</div></div>
       ${section('In the sheet', `<dl class="kv">
         <dt>Result</dt><dd>${statePill(m.result)}</dd>
         <dt>Test date</dt><dd>${esc(m.testDate || 'missing')}</dd>
@@ -562,7 +562,7 @@ const renderDetail = () => {
       </dl>
       <div class="actions" style="margin-top:14px">
         ${moved ? `<button data-moved="undo">${icon('back')} Undo</button>` : `<button class="primary" data-moved="${esc(m.moveTo)}">${icon('check')} I moved it</button>`}
-        <button data-import ${overview.session ? '' : 'disabled title="Start a session first"'}>${icon('import')} Import it</button>
+        <button data-import ${overview.session ? '' : 'disabled title="Pick a domain in Settings first"'}>${icon('import')} Import it</button>
       </div>`)}`;
     detailEl.querySelectorAll('[data-moved]').forEach(b => b.onclick = () => markMoved(b.dataset.moved));
     detailEl.querySelectorAll('[data-jira-check]').forEach(b => b.onclick = checkOne);
@@ -580,8 +580,9 @@ const renderDetail = () => {
   const o = story.owner, locked = o?.state === 'other';
   const ownerAlert = locked
     ? `<div class="alert alert-warn">${icon('alert')}<div><b>This is ${esc(o.tester)}'s story now.</b> Sheet row ${esc(o.row)} is on ${esc(o.tester)}'s name (checked ${esc(fmt(o.checkedAt))}), so testing and reporting it is theirs: the pipeline won't run, post or write anything for it. If you found something worth knowing, tell ${esc(o.tester)} yourself.
-        <div class="buttons"><button class="primary" data-archive>${icon('inbox')} Archive</button></div></div></div>`
-    : o?.state === 'unclaimed' ? `<div class="alert alert-info">${icon('info')}<div><b>Nobody's name is on sheet row ${esc(o.row)} yet.</b> Put yours in the Tester column before you test it, so no one else picks it up.</div></div>` : '';
+        <div class="buttons"><button class="primary" data-archive>${icon('inbox')} Archive</button><button data-claim ${running ? 'disabled' : ''} title="Puts your name in the Tester cell instead of ${esc(o.tester)}'s">${icon('user')} Collect</button></div></div></div>`
+    : o?.state === 'unclaimed' ? `<div class="alert alert-info">${icon('info')}<div><b>Nobody's name is on sheet row ${esc(o.row)} yet.</b> Put yours in the Tester column before you test it, so no one else picks it up.
+        <div class="buttons"><button class="primary" data-claim ${running ? 'disabled' : ''} title="Puts your name in the Tester cell">${icon('user')} Collect</button></div></div></div>` : '';
   const acs = c?.story?.acceptanceCriteria ?? src.acceptanceCriteria ?? [];
   detailEl.innerHTML = `
     <a class="back" href="#/">${icon('back')} Stories</a>
@@ -652,6 +653,8 @@ const renderDetail = () => {
     ])}`;
   detailEl.querySelectorAll('[data-action]').forEach(b => b.onclick = () => b.dataset.action === 'test-judge' ? runAction('test', { judge: true }) : runAction(b.dataset.action));
   detailEl.querySelectorAll('[data-jira-check]').forEach(b => b.onclick = () => { sideTab = 'activity'; checkOne(); });
+  const claim = detailEl.querySelector('[data-claim]');
+  if (claim) claim.onclick = () => claimStory(story);
   detailEl.querySelectorAll('[data-fold-id]').forEach(d => d.ontoggle = () => { d.open ? openFolds.add(d.dataset.foldId) : openFolds.delete(d.dataset.foldId); });
   markStuck();
   detailEl.querySelectorAll('.manual').forEach(bindManual);
@@ -902,6 +905,23 @@ const moveCard = (lanes, { label = 'Last step', note = '', extra = '' } = {}) =>
     <div class="buttons"><a class="button" href="${esc(jiraUrl(story.key))}" target="_blank" rel="noopener">${icon('external')} Open in Jira</a>${one
       ? `<button data-moved="${esc(lanes[0])}">${icon('check')} I moved it</button>`
       : lanes.map(l => `<button data-moved="${esc(l)}">${icon('check')} Moved to ${esc(l)}</button>`).join('')}${extra}</div></div>`;
+};
+
+// Collect: the tester's name goes in the Tester cell of the story's row (the one sheet write outside /report).
+const claimStory = (s) => {
+  const o = s.owner, me = overview.tester ?? 'you', where = `sheet row ${esc(o.row)} of '${esc(o.tab)}'`;
+  return ask(o.state === 'other' ? {
+    title: `Take over ${s.key} from ${o.tester}?`,
+    body: `<p>The Tester cell of ${where} says <b>${esc(o.tester)}</b>. Collect replaces it with <b>${esc(me)}</b>.</p><p class="small muted">Only do this when you agreed it with ${esc(o.tester)}. Nothing else in the sheet changes, and nothing goes to Jira.</p>`,
+    ok: `Take over from ${o.tester}`, okIcon: 'user', danger: true,
+  } : {
+    title: `Put your name on ${s.key}?`,
+    body: `<p>Writes <b>${esc(me)}</b> in the empty Tester cell of ${where}, so no one else picks it up.</p><p class="small muted">Nothing else in the sheet changes, and nothing goes to Jira.</p>`,
+    ok: 'Collect', okIcon: 'user',
+  }).then(async (yes) => {
+    if (!yes) return;
+    try { await api(`/api/stories/${s.key}/claim`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ expected: o.tester }) }); sideTab = 'activity'; await refresh(); } catch (e) { alert(e.message); }
+  });
 };
 
 // Moves the story folder to test-cases/.archive/: out of the inbox, restorable from Settings.

@@ -28,7 +28,9 @@ out.
 **Not yours**: a story whose sheet row now holds another tester's name
 (claimed after it was collected) is theirs. Read the Tester cell of every
 listed story's row, list these under "Not yours" with the tester, and
-suggest archiving them in the testing UI. Never suggest testing,
+suggest archiving them in the testing UI, or, once agreed with that
+tester, taking the row over with Collect on the story's page there.
+Never suggest testing,
 reporting or moving them.
 
 ## Steps

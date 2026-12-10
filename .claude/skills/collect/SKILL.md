@@ -88,7 +88,9 @@ How the scope resolves:
     row number, key) and who it is assigned to, and give the follow-up:
     to take it over, agree it with that tester and change the name in the
     sheet, then run collect again. The sheet decides who tests a row, so
-    collect offers no way around it.
+    collect offers no way around it. (The testing UI's Collect button on a
+    story's page writes the tester's name in that one Tester cell after the
+    tester confirms; this skill never does.)
 - **Archived stories**: a story with a folder in `test-cases/.archive/`
   was archived by the tester in the testing UI. Leave it out of a topic
   collect or sync and name it. Collect it only when its key is given, and
