@@ -51,9 +51,16 @@ const sheetRow = (text) => {
 
 // A manual result entered after the report was posted needs a new report.
 const manualAfterReport = (f) => f.report?.posted && (f.results?.cases ?? []).some(c => [c.manual?.at, c.verdict?.at].some(at => at && at > f.report.at));
+// The tester decided a ticket Jira sent back needs no retest (say, its defect moved to a Bug of
+// its own). It holds until they test the story again: a run or manual result after the dismissal.
+const noRetestOf = (f) => {
+  const d = readJson(join(CASES, '.noretest.json'))?.[f.key];
+  const tested = [f.results?.runAt, ...(f.results?.cases ?? []).flatMap(c => [c.manual?.at, c.verdict?.at])].filter(Boolean);
+  return d && !tested.some(at => at > d.at) ? d : null;
+};
 // So does a run after the report on a ticket Jira sent back for a retest. Any other rerun of a
 // reported story (a check, say) leaves the posted report standing.
-const retestAfterReport = (f) => f.report?.posted && f.results?.runAt > f.report.at
+const retestAfterReport = (f) => f.report?.posted && f.results?.runAt > f.report.at && !noRetestOf(f)
   && Boolean(readJson(join(CASES, '.status.json'))?.retest?.some(r => r.key === f.key));
 
 const stageOf = (f) => {
@@ -195,6 +202,7 @@ const readStory = (key, full = false) => {
   s.rerun = rerunCheck(s.cases, s.results, s.testFile ? readText(join(ROOT, testFile)) : null);
   const pending = readJson(join(dir, '.rerun.json'));
   s.rerunPending = pending && !(mtime(join(dir, 'results.json')) > mtime(join(dir, '.rerun.json'))) ? pending : null;
+  s.noRetest = noRetestOf(s);
   s.stage = stageOf(s);
   s.manualOpen = manualOpen(s);
   s.reportedEarly = Boolean(s.report?.posted) && s.manualOpen > 0;
@@ -219,7 +227,7 @@ const listStories = () => {
       counts: { cases: cases.length, e2e: cases.filter(c => c.automation === 'e2e').length, open: s.cases?.openQuestions?.length ?? 0, manual: cases.length - cases.filter(c => c.automation === 'e2e').length, manualOpen: manualOpen(s) },
       summaryCounts: s.results?.summary ?? null,
       rowState: s.results?.row?.sheetState ?? null,
-      reported: Boolean(s.report?.posted), reportedEarly: s.reportedEarly,
+      reported: Boolean(s.report?.posted), reportedEarly: s.reportedEarly, noRetest: s.noRetest,
       // A result some cases are still missing: shown as "so far", never recorded (context.md).
       rowPartial: Boolean(s.results?.row) && s.manualOpen > 0 && !s.reportedEarly,
     };
@@ -373,7 +381,7 @@ ACTIONS.prepare = (keys) => ({
 });
 
 // Sync: collect the session's topic again, then the Jira half of /status into .status.json.
-const STATUS_JSON = `{ "checkedAt": "<ISO>", "statuses": { "<KEY>": "<current Jira status>" }, "toMove": [{ "key", "summary", "tab", "row", "result", "testDate", "jira", "moveTo" }], "retest": [{ "key", "tab", "row", "result", "testDate", "jira" }], "noMove": [{ "key", "tab", "row", "result" }], "flags": [{ "key", "tab", "row", "tester", "sheet", "jira", "flag" }], "owners": { "<KEY>": { "tab", "row", "tester": "<the Tester cell as it is now, empty string when empty>" } }, "ownersCheckedAt": "<ISO>" }`;
+const STATUS_JSON = `{ "checkedAt": "<ISO>", "statuses": { "<KEY>": "<current Jira status>" }, "toMove": [{ "key", "summary", "tab", "row", "result", "testDate", "jira", "moveTo" }], "retest": [{ "key", "tab", "row", "result", "testDate", "jira" }], "noMove": [{ "key", "tab", "row", "result" }], "flags": [{ "key", "tab", "row", "tester", "sheet", "jira", "flag", "kind": "contradiction" | "moved-without-pass" | "sheet-lags" | "manual-open" | "other" }], "owners": { "<KEY>": { "tab", "row", "tester": "<the Tester cell as it is now, empty string when empty>" } }, "ownersCheckedAt": "<ISO>" }`;
 // Whose each story is now: the inbox locks stories whose row another tester has claimed since collect.
 const OWNERS = `Also fill "owners": for every story folder in test-cases/ (folders named by a story key; not .archive), the Tester cell of its sheet row as it is now, read with one range read of the key and Tester columns. Leave out keys without a row; take the first row when a key has several. Set "ownersCheckedAt" to the time you read it.`;
 ACTIONS.sync = (topic) => ({
@@ -663,6 +671,15 @@ const server = createServer(async (req, res) => {
       else if (['Next version', 'More Work Required'].includes(lane)) moves[m[1]] = { lane, at: new Date().toISOString() };
       else return send(res, 400, { error: 'Unknown lane' });
       writeFileSync(join(CASES, '.moves.json'), JSON.stringify(moves, null, 2) + '\n');
+      return send(res, 200, { ok: true });
+    }
+    // The tester decided a returned ticket needs no retest: recorded locally, nothing goes to Jira or the sheet.
+    if ((m = p.match(/^\/api\/stories\/([A-Z0-9-]+)\/no-retest$/)) && req.method === 'POST' && KEY.test(m[1])) {
+      const { reason, undo } = await readBody(req);
+      const all = readJson(join(CASES, '.noretest.json')) ?? {};
+      if (undo) delete all[m[1]];
+      else all[m[1]] = { reason: String(reason ?? '').trim().slice(0, 500) || null, at: new Date().toISOString() };
+      writeFileSync(join(CASES, '.noretest.json'), JSON.stringify(all, null, 2) + '\n');
       return send(res, 200, { ok: true });
     }
     if ((m = p.match(/^\/api\/stories\/([A-Z0-9-]+)\/claim$/)) && req.method === 'POST' && KEY.test(m[1])) {

@@ -33,6 +33,13 @@ tester, taking the row over with Collect on the story's page there.
 Never suggest testing,
 reporting or moving them.
 
+**No retest needed**: a story in `test-cases/.noretest.json` came back to
+QA Testing, and the tester decided in the testing UI that it needs no
+retest (with the reason, such as a defect moved to its own Bug). It holds
+until a run or manual result newer than its `at`. List it once as "no
+retest needed" with the reason, not as ready for a retest, and leave out
+its other sheet-vs-Jira flags: the tester accepted the lane Jira gave it.
+
 ## Steps
 
 1. **Setup.** Read `test-cases/config.json` and check that `context.md`

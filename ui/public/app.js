@@ -322,7 +322,10 @@ const movedBy = (key) => { const m = overview.moves?.[key]; const c = checkedAt(
 const jiraStatus = (key) => movedBy(key)?.lane ?? overview.jira?.statuses?.[key] ?? null;
 const jiraChecking = (key) => overview.jobs.some(j => j.state === 'running' && (j.key === 'JIRA' || j.key === 'SESSION' || (j.action === 'jira-check' && j.key === key)));
 const jiraRetest = (key) => overview.jira?.retest?.find(m => m.key === key) ?? null;
-const jiraFlag = (key) => overview.jira?.flags?.find(m => m.key === key) ?? null;
+// A sheet whose own Jira column lags behind holds no task for the tester: that column isn't theirs to
+// write (it follows the sheet's Jira Status tab), so it never keeps a story waiting on Jira.
+const sheetLags = (f) => f.kind ? f.kind === 'sheet-lags' : /Jira column lags/i.test(f.flag ?? '');
+const jiraFlag = (key) => overview.jira?.flags?.find(m => m.key === key && !sheetLags(m)) ?? null;
 // The inbox follows the steps of a story. A story the tester is done with (reported or skipped, and
 // its ticket out of QA Testing without a flag from the Jira check) is finished: it leaves the inbox.
 const GROUPS = [
@@ -344,16 +347,17 @@ const ownerPill = (o) => o?.state === 'unclaimed' ? `<span class="pill" title="S
 const placeOf = (s) => {
   if (s.owner?.state === 'other') return { group: 'other', line: `${s.owner.tester}'s row: archive it`, rank: 0 };
   const done = s.jiraOnly || ['reported', 'skipped'].includes(s.stage);
-  if (done && jiraRetest(s.key)) return { group: 'test', line: `Back in QA Testing since your test on ${jiraRetest(s.key).testDate || 'an unknown date'}: test it again`, rank: 0 };
+  if (done && jiraRetest(s.key) && !s.noRetest) return { group: 'test', line: `Back in QA Testing since your test on ${jiraRetest(s.key).testDate || 'an unknown date'}: test it again`, rank: 0 };
   if (done) {
     const lane = jiraStatus(s.key), want = MOVE_TO[s.rowState];
     if (!lane) return { group: 'jira', line: 'Jira lane unknown: check Jira', rank: 1 };
     // Not testable has no lane in the rules (context.md): it waits, but nothing contradicts.
     if (lane === 'QA Testing' && s.rowState && !want) return { group: 'jira', line: `Still in QA Testing: the rules give ${s.rowState} no lane`, rank: 1 };
     if (lane === 'QA Testing') return { group: 'jira', line: `Still in QA Testing${want ? `: move it to ${want}` : ''}`, mismatch: `Sheet ${s.rowState ?? 'has no result'}, Jira QA Testing`, rank: 0 };
-    const flag = !movedBy(s.key) && jiraFlag(s.key);
+    // "No retest needed" accepts the lane Jira gave the ticket, so its flag no longer applies.
+    const flag = !movedBy(s.key) && !s.noRetest && jiraFlag(s.key);
     if (flag) return { group: 'jira', line: flag.flag, mismatch: `Sheet ${flag.sheet}, Jira ${flag.jira}`, rank: 0 };
-    return { group: 'finished', line: `${s.stage === 'skipped' ? 'Report skipped' : 'Reported'} · ${lane}`, rank: 0 };
+    return { group: 'finished', line: `${s.stage === 'skipped' ? 'Report skipped' : 'Reported'} · ${lane}${s.noRetest ? ' · no retest needed' : ''}`, rank: 0 };
   }
   if (s.stage === 'collected') return { group: 'prepare', line: 'Prepare the test plan', rank: 0 };
   if (s.next.action === 'test') return { group: 'test', line: 'Run the e2e tests', rank: 1 };
@@ -847,6 +851,7 @@ const bindManual = (el) => {
 
 // The story whose report the tester is about to skip: the card then asks for the reason.
 let skipFor = null;
+let noRetestFor = null;
 // The reference sections at the end of a story (decisions, source.md) start folded; one the tester
 // opens stays open while the page re-renders.
 const openFolds = new Set();
@@ -866,9 +871,20 @@ const nextCard = () => {
     <input class="skip-reason" id="skip-reason" maxlength="500" placeholder="For example: tested and recorded under MAK-123">
     <div class="small" style="margin:-4px 0 10px">Nothing is posted to Jira or written to the sheet. The reason is kept in report.md.</div>
     <div class="buttons"><button class="primary" data-skip="confirm">${icon('check')} Skip report</button><button data-skip="cancel">Cancel</button></div></div>`;
-  const retest = ['reported', 'skipped'].includes(story.stage) && jiraRetest(story.key);
-  if (retest) return `<div class="next-card"><div class="label">Retest</div><div class="what">Back in QA Testing since your test on ${esc(retest.testDate || 'an unknown date')}</div>
-    <div class="small" style="margin:-4px 0 4px">Run the tests again, and give the manual cases a new result where they need one. The new results then go to Report.</div></div>`;
+  // Jira sent the ticket back after the report. Usually a retest, but not when, say, the defect moved
+  // to a Bug of its own: the tester can say so, which keeps the posted report and the sheet as they are.
+  const retest = (story.report?.posted || story.report?.skipped) && !story.noRetest && jiraRetest(story.key);
+  const retested = retest && story.stage === 'tested';
+  if (retest && noRetestFor === story.key) return `<div class="next-card"><div class="label">No retest needed</div><div class="what">Why does this ticket need no retest?</div>
+    <input class="skip-reason" id="noretest-reason" maxlength="500" placeholder="Optional, for example: defect moved to MAK-123">
+    <div class="small" style="margin:-4px 0 10px">The posted report and the sheet stay as they are, and nothing goes to Jira. Testing the story again undoes this.</div>
+    <div class="buttons"><button class="primary" data-noretest="confirm">${icon('check')} No retest needed</button><button data-noretest="cancel">Cancel</button></div></div>`;
+  if (retest && (retested || ['reported', 'skipped'].includes(story.stage))) return `<div class="next-card"><div class="label">Retest</div><div class="what">${retested ? 'Retested: draft the new report' : `Back in QA Testing since your test on ${esc(retest.testDate || 'an unknown date')}`}</div>
+    <div class="small" style="margin:-4px 0 10px">${retested ? 'The new results replace the ones in the sheet once the report is posted.' : 'Run the tests again, and give the manual cases a new result where they need one. The new results then go to Report.'}</div>
+    <div class="buttons">${retested ? `<button class="primary" data-action="report-draft">${icon('draft')} Draft report</button>` : ''}<button data-noretest="ask" title="For a ticket that came back without needing a new test, such as a defect moved to its own Bug">No retest needed</button></div></div>`;
+  if (story.noRetest && ['reported', 'skipped'].includes(story.stage)) return `<div class="next-card finish"><div class="label">Done</div><div class="what">${icon('check')} No retest needed</div>
+    <div class="small muted" style="margin:-4px 0 10px">${story.noRetest.reason ? `${esc(story.noRetest.reason)} · ` : ''}${esc(fmt(story.noRetest.at))}</div>
+    <div class="buttons"><button data-noretest="undo">${icon('back')} Undo</button></div></div>`;
   if (story.stage === 'skipped') {
     // Skipping the report still leaves the ticket to move: to the lane its result decides, or, with no
     // result at all, to the lane the tester picks. A result without a lane (Not testable) has no move.
@@ -953,6 +969,15 @@ const skipReport = async (step) => {
   } catch (e) { alert(e.message); }
 };
 
+const noRetest = async (step) => {
+  if (step === 'ask' || step === 'cancel') { noRetestFor = step === 'ask' ? story.key : null; renderSide(); return; }
+  try {
+    await api(`/api/stories/${story.key}/no-retest`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(step === 'undo' ? { undo: true } : { reason: $('noretest-reason')?.value.trim() ?? '' }) });
+    noRetestFor = null;
+    await refresh();
+  } catch (e) { alert(e.message); }
+};
+
 const renderSide = () => {
   if (!story || story.notCollected) { sideEl.innerHTML = ''; return; }
   const running = isRunning(story.key);
@@ -962,6 +987,7 @@ const renderSide = () => {
   // Rebuilt on every change: keep the scroll position while the story and tab stay the same.
   // A rebuild while the tester types the skip reason or an edit keeps what they typed.
   const typedReason = $('skip-reason')?.value ?? '';
+  const typedNoRetest = $('noretest-reason')?.value ?? '';
   const typedEdit = $('report-edit') ? { id: $('report-edit').dataset.edit, value: $('report-edit').value } : null;
   const view = `${story.key}/${sideTab}`;
   const scrollTop = sideEl.dataset.view === view ? sideEl.querySelector('.pane-scroll')?.scrollTop ?? 0 : 0;
@@ -974,7 +1000,9 @@ const renderSide = () => {
   sideEl.querySelectorAll('.next-card [data-action]').forEach(b => b.onclick = () => runAction(b.dataset.action));
   sideEl.querySelectorAll('[data-moved]').forEach(b => b.onclick = () => markMoved(b.dataset.moved));
   sideEl.querySelectorAll('[data-skip]').forEach(b => b.onclick = () => skipReport(b.dataset.skip));
+  sideEl.querySelectorAll('[data-noretest]').forEach(b => b.onclick = () => noRetest(b.dataset.noretest));
   if (skipFor === story.key && $('skip-reason')) { $('skip-reason').value = typedReason; $('skip-reason').focus(); }
+  if (noRetestFor === story.key && $('noretest-reason')) { $('noretest-reason').value = typedNoRetest; $('noretest-reason').focus(); }
   ({ results: sideResults, report: sideReport, activity: sideActivity })[sideTab]($('side-body'));
   if (typedEdit && $('report-edit')?.dataset.edit === typedEdit.id) $('report-edit').value = typedEdit.value;
   if (sideTab !== 'activity') sideEl.querySelector('.pane-scroll').scrollTop = scrollTop;
