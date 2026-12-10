@@ -130,7 +130,7 @@ input[type="search"]:focus { outline: 2px solid var(--accent); outline-offset: 0
 .group-head { position: sticky; top: 0; z-index: 2; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 9px 16px; margin-bottom: 6px; background: var(--band); }
 .group-head h3 { margin: 0; font-size: 13.5px; font-weight: 600; display: flex; align-items: center; gap: 8px; }
 .group-head .count { min-width: 22px; padding: 0 7px; border-radius: 999px; background: var(--paper); color: var(--muted); font-size: 12px; font-weight: 600; text-align: center; line-height: 20px; }
-.group-act .count { background: var(--accent-strong); color: #fff; }
+.group-test .count, .group-report .count { background: var(--accent-strong); color: #fff; }
 .pick { accent-color: var(--accent-strong); }
 .group-action { padding: 4px 10px; font-size: 12.5px; background: var(--paper); }
 .group-action:hover { background: var(--accent-soft); color: var(--accent); }
@@ -321,7 +321,7 @@ dl.case-detail dd { margin: 0; overflow-wrap: anywhere; }
 .sync { padding: 8px; color: var(--muted); }
 .sync:disabled { filter: none; }
 .group-meta { font-size: 11.5px; color: var(--muted); }
-.group-move .count { background: var(--warn); color: var(--paper); }
+.group-jira .count { background: var(--warn); color: var(--paper); }
 .move-to { display: inline-flex; align-items: center; gap: 4px; color: var(--warn); font-weight: 600; }
 .move-to .icon { width: 12px; height: 12px; }
 
@@ -485,3 +485,26 @@ button.primary.danger:hover { background: #d92d20; filter: brightness(1.08); }
 .question .q-text { margin: 8px 0 0 18px; width: calc(100% - 18px); }
 .pane-side .question .chip { background: var(--hover); }
 .cell-val .added { display: flex; gap: 6px; align-items: flex-start; margin-top: 4px; } .cell-val .added .icon { color: var(--ok); margin-top: 2px; }
+
+/* Inbox by step: a title instead of the session toggle, foldable groups, one line on what's next. */
+.inbox-title { flex: 1; margin: 0; font-size: 15px; font-weight: 600; display: flex; align-items: center; gap: 8px; }
+.inbox-title .count { min-width: 22px; padding: 0 7px; border-radius: 999px; background: var(--hover); color: var(--muted); font-size: 12px; font-weight: 600; text-align: center; line-height: 20px; }
+.group-toggle { display: inline-flex; align-items: center; gap: 4px; padding: 0; border: 0; background: none; font: inherit; color: inherit; cursor: pointer; }
+.group-toggle:hover { background: none; color: var(--accent); }
+.group-toggle .icon { width: 14px; height: 14px; transform: rotate(90deg); transition: transform .15s; }
+.group.folded .group-toggle .icon { transform: none; }
+.group.folded { padding-bottom: 0; }
+.group-other .item, .group-finished .item { opacity: .75; }
+.item-foot .next-line { color: var(--ink); opacity: .8; flex: 1; min-width: 0; }
+.item-foot .tier { font-weight: 600; }
+.pill.mismatch { display: inline-flex; align-items: center; gap: 3px; }
+.pill.mismatch .icon { width: 11px; height: 11px; }
+.settings-fold summary { cursor: pointer; list-style: none; }
+.settings-fold summary::-webkit-details-marker { display: none; }
+.settings-fold summary::before { content: '▸ '; }
+.settings-fold[open] summary::before { content: '▾ '; }
+
+/* A run in progress: a small spinning ring after the key, so the item's labels keep their room. */
+.item .key { display: inline-flex; align-items: center; gap: 6px; }
+.running-spin { width: 11px; height: 11px; flex: none; border: 1.6px solid var(--line); border-top-color: var(--accent); border-radius: 50%; animation: spin .9s linear infinite; }
+@media (prefers-reduced-motion: reduce) { .running-spin { animation-duration: 2.5s; } }

@@ -51,11 +51,15 @@ const sheetRow = (text) => {
 
 // A manual result entered after the report was posted needs a new report.
 const manualAfterReport = (f) => f.report?.posted && (f.results?.cases ?? []).some(c => [c.manual?.at, c.verdict?.at].some(at => at && at > f.report.at));
+// So does a run after the report on a ticket Jira sent back for a retest. Any other rerun of a
+// reported story (a check, say) leaves the posted report standing.
+const retestAfterReport = (f) => f.report?.posted && f.results?.runAt > f.report.at
+  && Boolean(readJson(join(CASES, '.status.json'))?.retest?.some(r => r.key === f.key));
 
 const stageOf = (f) => {
   if (f.report?.skipped) return 'skipped';
   // Never 'drafted' then: the posted report.md still holds the old drafts, which must not be posted again.
-  if (manualAfterReport(f)) return 'tested';
+  if (manualAfterReport(f) || retestAfterReport(f)) return 'tested';
   // context.md: every case needs a result before the sheet and Jira are updated, so a story
   // reported with manual cases still open isn't done: it waits for those results.
   if (f.report?.posted) return manualOpen(f) ? 'tested' : 'reported';
@@ -84,8 +88,8 @@ const nextStep = (s) => {
       const open = manualOpen(s);
       return open ? { label: `${open} manual case${open > 1 ? 's' : ''} to test before posting`, action: null } : { label: 'Review and approve the report', action: 'report-post' };
     }
-    case 'reported': return { label: 'Done. Move the ticket in Jira by hand', action: null };
-    case 'skipped': return { label: 'Done: report skipped', action: null };
+    case 'reported': return { label: 'Reported', action: null };
+    case 'skipped': return { label: 'Report skipped', action: null };
     default: return { label: '', action: null };
   }
 };
@@ -211,7 +215,7 @@ const listStories = () => {
       summary: s.source?.summary ?? s.cases?.story?.summary ?? '',
       status: s.source?.status ?? null, tier: s.source?.tier ?? null, lane: s.source?.lane ?? s.source?.status ?? null, sheetRows: s.source?.sheetRows ?? [],
       topic: s.cases?.session?.topic ?? s.source?.session?.match(/topic (.*)$/)?.[1] ?? null,
-      collectedAt: s.source?.collectedAt ?? null,
+      collectedAt: s.source?.collectedAt ?? null, testedAt: s.results?.runAt ?? null,
       counts: { cases: cases.length, e2e: cases.filter(c => c.automation === 'e2e').length, open: s.cases?.openQuestions?.length ?? 0, manual: cases.length - cases.filter(c => c.automation === 'e2e').length, manualOpen: manualOpen(s) },
       summaryCounts: s.results?.summary ?? null,
       rowState: s.results?.row?.sheetState ?? null,

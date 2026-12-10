@@ -8,7 +8,7 @@ let overview = null;
 let story = null;
 let sideTab = null;
 let stream = null;
-const filter = { scope: 'all', q: '' };
+const filter = { q: '' };
 
 const ICONS = {
   external: '<path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>',
@@ -33,6 +33,7 @@ const ICONS = {
   ticket: '<path d="M3 8a2 2 0 0 0 2-2h14a2 2 0 0 0 2 2v8a2 2 0 0 0-2 2H5a2 2 0 0 0-2-2z"/><path d="M14 6v12" stroke-dasharray="2 2"/>',
   table: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 10h18"/><path d="M3 15h18"/><path d="M9 4v16"/>',
   import: '<path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 21h14"/>',
+  chevron: '<path d="m9 6 6 6-6 6"/>',
   refresh: '<path d="M21 12a9 9 0 0 1-15.5 6.2L3 16"/><path d="M3 21v-5h5"/><path d="M3 12a9 9 0 0 1 15.5-6.2L21 8"/><path d="M21 3v5h-5"/>',
 };
 const icon = (name, cls = '') => `<svg class="icon ${cls}" viewBox="0 0 24 24" aria-hidden="true">${ICONS[name]}</svg>`;
@@ -111,6 +112,11 @@ const renderSettings = () => {
         ? `${esc(session.topic)} <span class="muted">· ${session.stories.length} stories · started ${esc(fmt(session.startedAt))}</span>`
         : '<span class="muted">No session</span>', '<button type="button" id="settings-session" class="small-btn quiet">New session</button>')}
     </ul>
+    ${(() => {
+      const done = withJiraOnly(overview.stories).filter(s => placeOf(s).group === 'finished').sort((a, b) => b.key.localeCompare(a.key, undefined, { numeric: true }));
+      return done.length ? `<details class="settings-fold"><summary class="settings-group">Finished stories <span class="muted">${done.length}</span></summary>
+      <ul class="settings-list">${done.map(s => settingRow('check', `<a href="#/${esc(s.key)}">${esc(s.key)}</a>`, `${esc(s.summary)} <span class="muted">· ${esc(placeOf(s).line)}</span>`)).join('')}</ul></details>` : '';
+    })()}
     ${overview.archived?.length ? `<h3 class="settings-group">Archived stories</h3>
     <ul class="settings-list">${overview.archived.map(a => settingRow('inbox', esc(a.key), `${esc(a.summary)} <span class="muted">· archived ${esc(fmt(a.archivedAt))}</span>`,
       `<button type="button" class="small-btn quiet" data-restore="${esc(a.key)}">Restore</button>`)).join('')}</ul>` : ''}
@@ -315,29 +321,51 @@ const checkedAt = (key) => overview.jira?.keyChecks?.[key] ?? overview.jira?.che
 const movedBy = (key) => { const m = overview.moves?.[key]; const c = checkedAt(key); return m && (!c || m.at > c) ? m : null; };
 const jiraStatus = (key) => movedBy(key)?.lane ?? overview.jira?.statuses?.[key] ?? null;
 const jiraChecking = (key) => overview.jobs.some(j => j.state === 'running' && (j.key === 'JIRA' || j.key === 'SESSION' || (j.action === 'jira-check' && j.key === key)));
-const jiraMove = (key) => movedBy(key) ? null : overview.jira?.toMove?.find(m => m.key === key) ?? null;
 const jiraRetest = (key) => overview.jira?.retest?.find(m => m.key === key) ?? null;
 const jiraFlag = (key) => overview.jira?.flags?.find(m => m.key === key) ?? null;
+// The inbox follows the steps of a story. A story the tester is done with (reported or skipped, and
+// its ticket out of QA Testing without a flag from the Jira check) is finished: it leaves the inbox.
 const GROUPS = [
-  { id: 'act', title: 'Needs you', match: s => s.next.action && s.stage !== 'collected' },
-  // Every case needs a result first (context.md): open manual cases keep a ticket out of here.
-  // ...and a story with a step left (such as a new draft) isn't ready to move: the sheet will change.
-  { id: 'move', title: 'Move in Jira', match: s => Boolean(jiraMove(s.key)) && !s.counts?.manualOpen && !s.next?.action },
-  { id: 'prepare', title: 'To prepare', match: s => s.stage === 'collected' },
-  { id: 'stuck', title: 'Manual tests', match: s => !s.next.action && ['prepared', 'tested'].includes(s.stage) },
-  { id: 'done', title: 'Done', match: s => ['reported', 'skipped'].includes(s.stage) },
-  // Claimed by another tester since it was collected: theirs to test and report, so only shown here.
-  { id: 'other', title: 'Not yours', match: s => s.owner?.state === 'other' },
+  { id: 'prepare', title: 'Prepare' },
+  { id: 'test', title: 'Test' },
+  { id: 'report', title: 'Report' },
+  { id: 'jira', title: 'Waiting on Jira' },
+  // Claimed by another tester since it was collected: theirs to test and report, so folded away.
+  { id: 'other', title: 'Not yours' },
+  // Only while searching: finished stories are otherwise in Settings.
+  { id: 'finished', title: 'Finished' },
 ];
-const PRIORITY = ['other', 'move', 'act', 'prepare', 'stuck', 'done'];
+const folded = new Set(['other']);
 // Whose a story's sheet row is now, as a label: another tester's name, or nobody's yet.
-const ownerPill = (o) => o?.state === 'other' ? `<span class="pill warn" title="Sheet row ${esc(o.row)} is on ${esc(o.tester)}'s name">${esc(o.tester)}'s</span>`
-  : o?.state === 'unclaimed' ? `<span class="pill" title="Sheet row ${esc(o.row)} has no tester yet">Unclaimed</span>` : '';
-const groupOf = (s) => PRIORITY.find(id => GROUPS.find(g => g.id === id).match(s)) ?? null;
+// Another tester's name needs no pill: the row's line already names them.
+const ownerPill = (o) => o?.state === 'unclaimed' ? `<span class="pill" title="Sheet row ${esc(o.row)} has no tester yet: put your name in it">Unclaimed</span>` : '';
+// Where a story stands: its group, the one line on what's next, its rank within the group (lower first),
+// and `mismatch` when the sheet's result and the Jira lane disagree.
+const placeOf = (s) => {
+  if (s.owner?.state === 'other') return { group: 'other', line: `${s.owner.tester}'s row: archive it`, rank: 0 };
+  const done = s.jiraOnly || ['reported', 'skipped'].includes(s.stage);
+  if (done && jiraRetest(s.key)) return { group: 'test', line: `Back in QA Testing since your test on ${jiraRetest(s.key).testDate || 'an unknown date'}: test it again`, rank: 0 };
+  if (done) {
+    const lane = jiraStatus(s.key), want = MOVE_TO[s.rowState];
+    if (!lane) return { group: 'jira', line: 'Jira lane unknown: check Jira', rank: 1 };
+    // Not testable has no lane in the rules (context.md): it waits, but nothing contradicts.
+    if (lane === 'QA Testing' && s.rowState && !want) return { group: 'jira', line: `Still in QA Testing: the rules give ${s.rowState} no lane`, rank: 1 };
+    if (lane === 'QA Testing') return { group: 'jira', line: `Still in QA Testing${want ? `: move it to ${want}` : ''}`, mismatch: `Sheet ${s.rowState ?? 'has no result'}, Jira QA Testing`, rank: 0 };
+    const flag = !movedBy(s.key) && jiraFlag(s.key);
+    if (flag) return { group: 'jira', line: flag.flag, mismatch: `Sheet ${flag.sheet}, Jira ${flag.jira}`, rank: 0 };
+    return { group: 'finished', line: `${s.stage === 'skipped' ? 'Report skipped' : 'Reported'} · ${lane}`, rank: 0 };
+  }
+  if (s.stage === 'collected') return { group: 'prepare', line: 'Prepare the test plan', rank: 0 };
+  if (s.next.action === 'test') return { group: 'test', line: 'Run the e2e tests', rank: 1 };
+  const open = s.counts?.manualOpen ?? 0;
+  if (open) return { group: 'test', line: `${plural(open, 'manual case')} to test${s.reportedEarly ? ' · result already in the sheet' : ''}`, rank: 2 };
+  if (s.next.action === 'report-draft') return { group: 'report', line: 'Every case has a result: draft the report', rank: 1 };
+  if (s.next.action === 'report-post') return { group: 'report', line: 'Review the draft and post it', rank: 0 };
+  return { group: 'report', line: s.next.label, rank: 2 };
+};
 // Tickets to move that have no story folder (tested before this checkout) still get a row.
 const withJiraOnly = (stories) => [...stories, ...(overview.jira?.toMove ?? []).filter(m => !stories.some(s => s.key === m.key))
   .map(m => ({ key: m.key, summary: m.summary ?? '', stage: 'none', next: { action: null }, rowState: m.result, tier: null, lane: m.jira, jiraOnly: true }))];
-const ORDER = { drafted: 0, tested: 1, prepared: 2 };
 const selected = new Set();
 
 // Filters are a per-viewer convenience, kept in this browser only.
@@ -352,22 +380,14 @@ const saveFilters = () => { try { localStorage.setItem('inbox-filters', JSON.str
 const filterCount = () => Object.values(activeFilters).reduce((n, v) => n + (v?.length ?? 0), 0);
 const passesFilters = (s) => Object.entries(activeFilters).every(([k, vals]) => !vals?.length || vals.includes(FILTERS[k].of(s)));
 
-const itemFoot = (s) => {
-  const move = s.counts?.manualOpen || s.next?.action ? null : jiraMove(s.key);
-  if (move) return `<span class="move-to">${icon('send')} Move to ${esc(move.moveTo)}</span>${move.testDate ? `<span>tested ${esc(move.testDate)}</span>` : ''}`;
-  const c = s.counts;
-  const manual = c?.manual && ['prepared', 'tested'].includes(s.stage) && !s.next.action
-    ? `<span>${c.manual - c.manualOpen}/${c.manual} tested by hand</span>${s.reportedEarly ? '<span class="early">result already in the sheet</span>' : ''}` : '';
-  // The lane as the last Jira check (or the tester's own move) has it; the one at collect until then.
-  const lane = jiraStatus(s.key) ?? s.lane;
-  return `${stagePill(s.stage)}${manual}${s.tier ? `<span>${esc(s.tier)}</span>` : ''}${lane ? `<span>${esc(lane)}</span>` : ''}`;
-};
+const itemFoot = (s, place) => `<span class="next-line">${esc(place.line)}</span>${s.tier ? `<span class="tier">${esc(s.tier)}</span>` : ''}`;
 
 const renderInbox = () => {
-  const session = new Set(overview.session?.stories ?? []);
   const q = filter.q.toLowerCase();
   const list = withJiraOnly(overview.stories)
-    .filter(s => filter.scope === 'all' || session.has(s.key) || s.jiraOnly)
+    .map(s => ({ ...s, place: placeOf(s) }))
+    // Finished stories only come back for a search.
+    .filter(s => s.place.group !== 'finished' || q)
     .filter(passesFilters)
     .filter(s => !q || `${s.key} ${s.summary} ${s.topic ?? ''}`.toLowerCase().includes(q));
   const item = (s, selectable) => `
@@ -375,23 +395,25 @@ const renderInbox = () => {
       ${selectable && !isRunning(s.key) ? `<input type="checkbox" class="pick" aria-label="Select ${esc(s.key)} to prepare" value="${esc(s.key)}" ${selected.has(s.key) ? 'checked' : ''}>` : ''}
       <a class="item ${story?.key === s.key ? 'on' : ''}" href="#/${esc(s.key)}">
         <div class="item-top">
-          <span class="key">${esc(s.key)}</span>
-          <span class="flags">${ownerPill(s.owner)}${isRunning(s.key) ? '<span class="pill accent">Running</span>' : ''}${jiraRetest(s.key) ? '<span class="pill info">Retest</span>' : ''}${jiraFlag(s.key) ? `<span class="pill warn" title="${esc(jiraFlag(s.key).flag)}">Check Jira</span>` : ''}${statePill(s.rowState, s.rowPartial)}</span>
+          <span class="key">${esc(s.key)}${isRunning(s.key) ? '<span class="running-spin" role="img" aria-label="Running" title="A run is in progress"></span>' : ''}</span>
+          <span class="flags">${ownerPill(s.owner)}${s.place.mismatch ? `<span class="pill bad mismatch" title="${esc(s.place.mismatch)}">${icon('alert')} Jira</span>` : ''}${statePill(s.rowState, s.rowPartial)}</span>
         </div>
         <div class="desc">${esc(s.summary)}</div>
-        <div class="item-foot">${itemFoot(s)}</div>
+        <div class="item-foot">${itemFoot(s, s.place)}</div>
       </a>
     </div>`;
   const groups = GROUPS.map(g => {
-    const items = list.filter(s => groupOf(s) === g.id).sort((a, b) => (ORDER[a.stage] ?? 9) - (ORDER[b.stage] ?? 9) || b.key.localeCompare(a.key, undefined, { numeric: true }));
+    // Within a step: the most pressing first, then the oldest work.
+    const items = list.filter(s => s.place.group === g.id).sort((a, b) => a.place.rank - b.place.rank
+      || String(a.testedAt ?? a.collectedAt ?? '').localeCompare(String(b.testedAt ?? b.collectedAt ?? '')) || a.key.localeCompare(b.key, undefined, { numeric: true }));
     if (!items.length) return '';
     const preparable = g.id === 'prepare' ? items.filter(s => !isRunning(s.key)) : [];
     const picked = preparable.filter(s => selected.has(s.key)).map(s => s.key);
     const batch = g.id === 'prepare' && preparable.length
       ? `<button class="group-action" data-prepare="${esc((picked.length ? picked : preparable.map(s => s.key)).join(','))}">${picked.length ? `Prepare ${picked.length} selected` : `Prepare all ${preparable.length}`}</button>` : '';
-    return `<section class="group group-${g.id}">
-      <header class="group-head"><h3>${esc(g.title)} <span class="count">${items.length}</span></h3>${batch}${g.id === 'move' ? `<button class="group-action" id="jira-check-all" title="Check every ticket with a result in Jira, without collecting${overview.jira?.checkedAt ? `. Last checked ${esc(fmt(overview.jira.checkedAt))}` : ''}" ${jiraChecking() ? 'disabled' : ''}>${icon('refresh')} ${jiraChecking() ? 'Checking…' : 'Check Jira'}</button>` : ''}</header>
-      ${items.map(s => item(s, g.id === 'prepare')).join('')}
+    return `<section class="group group-${g.id}${folded.has(g.id) ? ' folded' : ''}">
+      <header class="group-head"><h3><button class="group-toggle" data-fold="${g.id}" aria-expanded="${!folded.has(g.id)}">${icon('chevron')}${esc(g.title)}</button> <span class="count">${items.length}</span></h3>${batch}${g.id === 'jira' ? `<button class="group-action" id="jira-check-all" title="Check every ticket with a result in Jira, without collecting${overview.jira?.checkedAt ? `. Last checked ${esc(fmt(overview.jira.checkedAt))}` : ''}" ${jiraChecking() ? 'disabled' : ''}>${icon('refresh')} ${jiraChecking() ? 'Checking…' : 'Check Jira'}</button>` : ''}</header>
+      ${folded.has(g.id) ? '' : items.map(s => item(s, g.id === 'prepare')).join('')}
     </section>`;
   }).join('');
   const keepFocus = document.activeElement?.id === 'search';
@@ -401,19 +423,16 @@ const renderInbox = () => {
   inboxEl.innerHTML = `
     <div class="inbox-head">
       <div class="inbox-top">
-        <div class="seg">
-          <button data-scope="all" class="${filter.scope === 'all' ? 'on' : ''}">All (${overview.stories.length})</button>
-          <button data-scope="session" class="${filter.scope === 'session' ? 'on' : ''}">Session (${session.size})</button>
-        </div>
-        <button id="import" class="icon-btn sync" title="Import tickets by key into the session" aria-label="Import tickets" ${overview.session && !sessionJob() ? '' : 'disabled'}>${icon('import')}</button>
-        <button id="sync" class="icon-btn sync${sessionJob() ? ' spinning' : ''}" title="${sessionJob() ? `${esc(sessionJob().title)}…` : `Sync: collect ${esc(overview.session?.topic ?? 'the session')} again and check Jira`}" aria-label="Sync the session" ${overview.session || sessionJob() ? '' : 'disabled'}>${icon('refresh')}</button>
+        <h2 class="inbox-title">Inbox <span class="count">${list.filter(s => !['other', 'finished'].includes(s.place.group)).length}</span></h2>
+        <button id="import" class="icon-btn sync" title="Import tickets by key into the domain" aria-label="Import tickets" ${overview.session && !sessionJob() ? '' : 'disabled'}>${icon('import')}</button>
+        <button id="sync" class="icon-btn sync${sessionJob() ? ' spinning' : ''}" title="${sessionJob() ? `${esc(sessionJob().title)}…` : `Sync: collect ${esc(overview.session?.topic ?? 'the domain')} again and check Jira`}" aria-label="Sync the domain" ${overview.session || sessionJob() ? '' : 'disabled'}>${icon('refresh')}</button>
       </div>
       <input type="search" id="search" placeholder="Search key or description" value="${esc(filter.q)}">
       ${nFilters ? `<div class="filter-note">${nFilters} filter${nFilters > 1 ? 's' : ''} on · ${list.length} shown <button class="linkish" id="clear-filters">Clear</button></div>` : ''}
     </div>
-    <div class="pane-scroll">${groups || `<div class="placeholder">${overview.stories.length ? 'No stories match the filters.' : 'No stories. Start a session with /collect in Claude Code.'}</div>`}</div>`;
+    <div class="pane-scroll">${groups || `<div class="placeholder">${overview.stories.length ? (filterCount() || q ? 'No stories match.' : 'Nothing to do: every story is finished.') : 'No stories. Pick a domain in Settings, or run /collect in Claude Code.'}</div>`}</div>`;
   inboxEl.querySelector('.pane-scroll').scrollTop = scrollTop;
-  inboxEl.querySelectorAll('[data-scope]').forEach(b => b.onclick = () => { filter.scope = b.dataset.scope; renderInbox(); });
+  inboxEl.querySelectorAll('[data-fold]').forEach(b => b.onclick = () => { folded.has(b.dataset.fold) ? folded.delete(b.dataset.fold) : folded.add(b.dataset.fold); renderInbox(); });
   $('sync').onclick = () => sessionJob() ? openSession() : startSync();
   $('import').onclick = () => openSession('import');
   const checkAll = $('jira-check-all');
@@ -494,8 +513,10 @@ const checkOne = async () => {
 const renderDetail = () => {
   if (!story) {
     // Empty state: what waits, and a way straight into the most urgent story.
-    const by = (g) => overview.stories.filter(s => groupOf(s) === g);
-    const act = by('act'), prep = by('prepare'), done = by('done');
+    const placed = withJiraOnly(overview.stories).map(s => ({ ...s, place: placeOf(s) }));
+    const by = (g) => placed.filter(s => s.place.group === g).sort((a, b) => a.place.rank - b.place.rank);
+    // What waits on the tester: stories to test, report or prepare. Waiting on Jira is the tester's too, but outside this UI.
+    const act = [...by('test'), ...by('report')], prep = by('prepare'), done = by('finished');
     const first = act[0] ?? prep[0];
     detailEl.innerHTML = `
       <div class="empty"><div class="empty-inner">
@@ -503,9 +524,9 @@ const renderDetail = () => {
         <h1>${act.length ? `${act.length === 1 ? 'One story needs' : `${act.length} stories need`} you` : 'Nothing waiting on you'}</h1>
         <p>Pick a story in the inbox to see its plan, run its tests and report the result.</p>
         <div class="empty-stats">
-          <div class="empty-stat ${act.length ? 'hot' : ''}"><b>${act.length}</b><span>Needs you</span></div>
+          <div class="empty-stat ${act.length ? 'hot' : ''}"><b>${act.length}</b><span>To test or report</span></div>
           <div class="empty-stat"><b>${prep.length}</b><span>To prepare</span></div>
-          <div class="empty-stat"><b>${done.length}</b><span>Reported</span></div>
+          <div class="empty-stat"><b>${done.length}</b><span>Finished</span></div>
         </div>
         ${first ? `<a class="button primary" href="#/${esc(first.key)}">${icon(act.length ? 'review' : 'prepare')} Open ${esc(first.key)}</a>` : ''}
       </div></div>`;
@@ -820,6 +841,9 @@ const nextCard = () => {
     <input class="skip-reason" id="skip-reason" maxlength="500" placeholder="For example: tested and recorded under MAK-123">
     <div class="small" style="margin:-4px 0 10px">Nothing is posted to Jira or written to the sheet. The reason is kept in report.md.</div>
     <div class="buttons"><button class="primary" data-skip="confirm">${icon('check')} Skip report</button><button data-skip="cancel">Cancel</button></div></div>`;
+  const retest = ['reported', 'skipped'].includes(story.stage) && jiraRetest(story.key);
+  if (retest) return `<div class="next-card"><div class="label">Retest</div><div class="what">Back in QA Testing since your test on ${esc(retest.testDate || 'an unknown date')}</div>
+    <div class="small" style="margin:-4px 0 4px">Run the tests again, and give the manual cases a new result where they need one. The new results then go to Report.</div></div>`;
   if (story.stage === 'skipped') {
     // Skipping the report still leaves the ticket to move: to the lane its result decides, or, with no
     // result at all, to the lane the tester picks. A result without a lane (Not testable) has no move.
