@@ -504,6 +504,37 @@ button.primary.danger:hover { background: #d92d20; filter: brightness(1.08); }
 .settings-fold summary::before { content: '▸ '; }
 .settings-fold[open] summary::before { content: '▾ '; }
 
+/* Story page: the full title at the top; once it scrolls away, a one-line title bar stays on top
+   (cut off with an ellipsis, the full title on hover). It reaches over the pane's side padding. */
+.pane-detail > .story-bar { position: sticky; top: -32px; z-index: 3; height: 0; max-width: none; margin: 0 -40px; }
+.story-bar-title { position: absolute; inset: 0 0 auto; padding: 12px 40px; background: var(--paper); box-shadow: 0 1px 0 var(--line);
+  font-size: 15px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; opacity: 0; visibility: hidden; transition: opacity .12s, visibility .12s; }
+.story-bar.on .story-bar-title { opacity: 1; visibility: visible; }
+@media (max-width: 760px) {
+  .pane-detail > .story-bar { top: -20px; margin: 0 -16px; }
+  .story-bar-title { padding: 10px 16px; }
+}
+/* The owner notice sits under the Jira line: the same gap as between the other parts of the title. */
+.story-title > .alert { margin-top: 16px; }
+
+/* Reference at the end of a story (decisions, source.md): an accordion, one line between the items. */
+.faq { border-top: 1px solid var(--line); }
+.faq > .fold { border-bottom: 1px solid var(--line); }
+.faq > .fold > summary { padding: 14px 0; }
+.faq > .fold > summary h2 { margin: 0; }
+.faq > .fold[open] > summary { margin-bottom: 0; }
+.faq .fold-body { padding: 0 0 18px 22px; }
+
+/* Folded sections, such as Decisions: the heading is the toggle. */
+.fold > summary { list-style: none; cursor: pointer; }
+.fold > summary::-webkit-details-marker { display: none; }
+.fold > summary h2 { display: flex; align-items: center; gap: 6px; }
+.fold > summary h2 .icon { width: 16px; height: 16px; color: var(--muted); transition: transform .15s; }
+.fold[open] > summary h2 .icon { transform: rotate(90deg); }
+.fold > summary h2 .count { min-width: 22px; padding: 0 7px; border-radius: 999px; background: var(--hover); color: var(--muted); font-size: 12px; font-weight: 600; text-align: center; line-height: 20px; }
+.fold > summary:hover h2 { color: var(--accent); }
+.fold:not([open]) > summary h2 { margin-bottom: 0; }
+
 /* A run in progress: a small spinning ring after the key, so the item's labels keep their room. */
 .item .key { display: inline-flex; align-items: center; gap: 6px; }
 .running-spin { width: 11px; height: 11px; flex: none; border: 1.6px solid var(--line); border-top-color: var(--accent); border-radius: 50%; animation: spin .9s linear infinite; }

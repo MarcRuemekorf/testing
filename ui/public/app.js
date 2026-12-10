@@ -510,6 +510,14 @@ const checkOne = async () => {
   try { await api(`/api/stories/${story.key}/jira-check`, { method: 'POST' }); await refresh(); } catch (e) { alert(e.message); }
 };
 
+// The compact title bar shows once the full title has scrolled up under it.
+const markStuck = () => {
+  const bar = detailEl.querySelector('.story-bar'), title = detailEl.querySelector('.story-h1');
+  if (bar && title) bar.classList.toggle('on', title.getBoundingClientRect().bottom <= bar.getBoundingClientRect().top + 4);
+};
+detailEl.addEventListener('scroll', markStuck);
+detailEl.parentElement.addEventListener('scroll', markStuck);
+
 const renderDetail = () => {
   if (!story) {
     // Empty state: what waits, and a way straight into the most urgent story.
@@ -577,8 +585,9 @@ const renderDetail = () => {
   const acs = c?.story?.acceptanceCriteria ?? src.acceptanceCriteria ?? [];
   detailEl.innerHTML = `
     <a class="back" href="#/">${icon('back')} Stories</a>
+    <div class="story-bar" aria-hidden="true"><div class="story-bar-title" title="${esc(story.key)} ${esc(src.summary ?? c?.story?.summary ?? '')}">${esc(story.key)} ${esc(src.summary ?? c?.story?.summary ?? '')}</div></div>
+    <h1 class="story-h1">${esc(story.key)} ${esc(src.summary ?? c?.story?.summary ?? '')}</h1>
     <section class="section story-title">
-      <h1>${esc(story.key)} ${esc(src.summary ?? c?.story?.summary ?? '')}</h1>
       <div class="facts">
         ${stagePill(story.stage)}
         ${src.tier ? `<span>Tier ${esc(src.tier)}</span>` : ''}
@@ -612,7 +621,8 @@ const renderDetail = () => {
     ${story.reportedEarly ? `<div class="alert alert-warn">${icon('alert')}<div><b>Reported before every case had a result.</b> ${plural(story.manualOpen, 'manual case')} still ${story.manualOpen > 1 ? 'need' : 'needs'} a result. Record ${story.manualOpen > 1 ? 'them' : 'it'} in the test plan; the story then asks for a new report, which updates the sheet and Jira. Don't move the ticket until then.</div></div>` : ''}
 
     ${c ? section('Configuration', `<dl class="kv">
-        <dt>Session</dt><dd>${esc(c.session?.tester ?? '')} · ${esc(c.session?.topic ?? '')}</dd>
+        <dt>Tester</dt><dd>${esc(c.session?.tester ?? '')}</dd>
+        <dt>Domain</dt><dd>${esc(c.session?.topic ?? '')}</dd>
         <dt>Cases</dt><dd>${c.cases.length} (${e2e} e2e, ${c.cases.length - e2e} manual) · prepared ${esc(fmt(c.preparedAt))}</dd>
         <dt>Test file</dt><dd>${story.testFile ? `<code>${esc(story.testFile)}</code>` : '<span class="muted">not written yet (the first run writes it)</span>'}</dd>
         <dt>Accounts</dt><dd>${accounts.length ? accounts.map(a => `<code>${esc(a)}</code>`).join(', ') : '<span class="muted">no login (QA access only)</span>'}</dd>
@@ -636,10 +646,14 @@ const renderDetail = () => {
       </li>`).join('')}</ol>`) : ''}
 
     ${c?.openQuestions?.length ? section('Open questions', planQuestions(c.openQuestions, running)) : ''}
-    ${c?.decisions?.length ? section('Decisions', `<ul class="plain">${c.decisions.map(d => `<li><b>${esc(d.question)}</b><br>${esc(d.answer)}</li>`).join('')}</ul>`) : ''}
-    ${story.sourceText ? `<section class="section"><details><summary>Jira story and sheet row (source.md)</summary><div class="md">${markdown(story.sourceText)}</div></details></section>` : ''}`;
+    ${faq([
+      c?.decisions?.length && { id: 'decisions', title: 'Decisions', count: c.decisions.length, body: `<ul class="plain">${c.decisions.map(d => `<li><b>${esc(d.question)}</b><br>${esc(d.answer)}</li>`).join('')}</ul>` },
+      story.sourceText && { id: 'source', title: 'Jira story and sheet row', body: `<div class="md">${markdown(story.sourceText)}</div>` },
+    ])}`;
   detailEl.querySelectorAll('[data-action]').forEach(b => b.onclick = () => b.dataset.action === 'test-judge' ? runAction('test', { judge: true }) : runAction(b.dataset.action));
   detailEl.querySelectorAll('[data-jira-check]').forEach(b => b.onclick = () => { sideTab = 'activity'; checkOne(); });
+  detailEl.querySelectorAll('[data-fold-id]').forEach(d => d.ontoggle = () => { d.open ? openFolds.add(d.dataset.foldId) : openFolds.delete(d.dataset.foldId); });
+  markStuck();
   detailEl.querySelectorAll('.manual').forEach(bindManual);
   const archive = detailEl.querySelector('[data-archive]');
   if (archive) archive.onclick = () => archiveStory(story.key);
@@ -830,6 +844,14 @@ const bindManual = (el) => {
 
 // The story whose report the tester is about to skip: the card then asks for the reason.
 let skipFor = null;
+// The reference sections at the end of a story (decisions, source.md) start folded; one the tester
+// opens stays open while the page re-renders.
+const openFolds = new Set();
+const faq = (items) => {
+  items = items.filter(Boolean);
+  return items.length ? `<section class="section faq">${items.map(f => `<details class="fold" data-fold-id="${f.id}"${openFolds.has(f.id) ? ' open' : ''}>
+    <summary><h2>${icon('chevron')}${esc(f.title)}${f.count ? ` <span class="count">${f.count}</span>` : ''}</h2></summary><div class="fold-body">${f.body}</div></details>`).join('')}</section>` : '';
+};
 const skipButton = `<button data-skip="ask" title="For a story that needs no report: nothing is posted to Jira or written to the sheet">Skip report</button>`;
 
 const nextCard = () => {
