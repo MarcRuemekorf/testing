@@ -2,6 +2,8 @@ End-to-end tests use e2e; read .claude/skills/e2e/SKILL.md before writing or run
 
 ## Testing pipeline
 
+**Black-box only: we have no access to the app's source code.** Every case is tested from the outside, the way a user or a browser sees the app: pages, URLs, public files (robots.txt, sitemap.xml), HTTP responses, the browser's DevTools (network, console, cookies, page source), emails, and what Jira, the sheet and the developers' comments say. Never write a step that needs the code, a repository, a build, a database, or an admin the tester doesn't have. When a criterion can only be checked from the inside, say so in the case (`manualReason`) and suggest the outside evidence that comes closest, or proof to ask the developer for.
+
 Jira stories are tested in four stages. Each stage is a project skill and hands off through files in `test-cases/<STORY-KEY>/`. Work happens in a session (one tester, one topic) that `/collect` saves in `test-cases/config.json`. The tester is set once by `/setup`; the session's topic comes from `/collect`. Without story keys, the later stages work on every story in the session.
 
 0. `/setup [sheet-url] [instruction tabs...]`, once per sheet: column mapping, the tester (rerun to switch tester), plus the sheet's own instructions for recording results, turned into confirmed rules in `test-cases/context.md`. `/report` re-checks the instructions before drafting and asks for a new `/setup` when their meaning changed.
