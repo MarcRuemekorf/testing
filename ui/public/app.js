@@ -60,6 +60,10 @@ const STATE_CLS = { Passed: 'ok', 'Passed with remarks': 'ok', Failed: 'bad', Bl
 const RANK = { failed: 0, blocked: 1, flaky: 2, passed: 3, 'not-automated': 4, skipped: 5 };
 const CASE_CLS = { passed: 'ok', failed: 'bad', blocked: 'warn', flaky: 'warn' };
 // The tester moves the ticket in Jira by hand once the result is recorded (context.md).
+// Jira lanes that close a ticket: nothing is left to test or report on it.
+const CLOSED_LANES = new Set(['Done', 'Closed', 'Resolved', 'Released']);
+// Reported (or skipped) and closed in Jira: finished, even with cases still without a result.
+const closedInJira = (s) => (s.reported || s.stage === 'skipped' || s.report?.posted) && CLOSED_LANES.has(jiraStatus(s.key)) && !s.retest;
 const MOVE_TO = { Passed: 'Next version', 'Passed with remarks': 'Next version', Failed: 'More Work Required', Blocked: 'More Work Required' };
 const stagePill = (s) => `<span class="stage stage-${esc(s)}"><i aria-hidden="true"></i>${esc(STAGES[s]?.label ?? s)}</span>`;
 const statePill = (s, partial = false) => s ? `<span class="pill ${STATE_CLS[s] ?? ''}${partial ? ' partial' : ''}" ${partial ? 'title="Result of the cases tested so far. The sheet waits until every case has a result."' : ''}>${esc(s)}${partial ? ' so far' : ''}</span>` : '';
@@ -345,6 +349,8 @@ const ownerPill = (o) => o?.state === 'unclaimed' ? `<span class="pill" title="S
 // and `mismatch` when the sheet's result and the Jira lane disagree.
 const placeOf = (s) => {
   if (s.owner?.state === 'other') return { group: 'other', line: `${s.owner.tester}'s row: archive it`, rank: 0 };
+  const untested = s.counts?.manualOpen ?? 0;
+  if (closedInJira(s)) return { group: 'finished', line: `${jiraStatus(s.key)} in Jira${untested ? ` · ${plural(untested, 'case')} without a result` : ''}`, rank: 0 };
   const done = s.jiraOnly || ['reported', 'skipped'].includes(s.stage);
   if (done && s.retest) return { group: 'test', line: `Back in QA Testing since your test on ${s.retest.testDate || 'an unknown date'}: test it again`, rank: 0 };
   if (done) {
@@ -865,6 +871,11 @@ const nextCard = () => {
   const r = story.results;
   if (isRunning(story.key)) return `<div class="next-card"><div class="label">Running</div><div class="what">A run is in progress</div><div class="buttons"><button data-tab="activity">${icon('tool')} Watch the run</button></div></div>`;
   if (story.owner?.state === 'other') return '';
+  if (closedInJira(story)) {
+    const untested = story.manualOpen ?? 0;
+    return `<div class="next-card finish"><div class="label">Done</div><div class="what">${icon('check')} ${esc(jiraStatus(story.key))} in Jira</div>
+      <div class="small muted" style="margin:-4px 0 4px">The ticket is closed and your report is in${untested ? `. ${plural(untested, 'case')} never got a result; nothing is left to record for ${untested > 1 ? 'them' : 'it'}` : ''}.</div></div>`;
+  }
   const a = story.next.action;
   if (skipFor === story.key && ['report-draft', 'report-post'].includes(a)) return `<div class="next-card"><div class="label">Skip report</div><div class="what">Why does this story need no report?</div>
     <input class="skip-reason" id="skip-reason" maxlength="500" placeholder="For example: tested and recorded under MAK-123">
