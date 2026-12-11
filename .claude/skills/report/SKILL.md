@@ -137,6 +137,21 @@ of the flow that AC doesn't cover.
 Write all drafts to `test-cases/<KEY>/report.md` and show them to the
 user.
 
+**Layout of `report.md`**, which the testing UI reads to show the draft,
+take comments on it, and post it:
+
+- **One draft**, never alternatives side by side (no "Draft A / Draft B").
+  When the route depends on the tester's answer (an `uncertain` finding,
+  see step 2), draft the route you recommend, and put the choice under
+  `## Open questions`, saying what the other answer changes (result,
+  Bug or comment, lane). The answer comes back as feedback, and the
+  redraft follows it.
+- Each Jira post is a level-2 section whose heading starts with `Jira`:
+  `## Jira: comment on <KEY>`, or `## Jira: new Bug, <link type> <KEY>`.
+  The sheet table is under `## Sheet`. Only these sections are posted.
+- Everything else (checks, routing, reminders) goes in other level-2
+  sections, and nothing nests a post one level deeper.
+
 The templates below are defaults. Where `context.md` sets rules for the
 wording of comments, Bugs or sheet notes (for example what developers can
 and can't be expected to know, such as the pipeline's case ids), those

@@ -1152,7 +1152,15 @@ const sideReport = (el) => {
   const text = story.report?.text;
   if (!text) { el.innerHTML = '<p class="muted">No report yet. Drafting one shows here exactly what would be posted, before anything is.</p>'; return; }
   const { posted, draft } = story.report;
-  if (!draft) { el.innerHTML = `<p class="small muted">A note, not a draft: nothing here would be posted.</p><div class="md">${markdown(text)}</div>`; return; }
+  if (!draft) {
+    // A draft run that wrote report.md without "## Jira" or "## Sheet" sections left nothing the UI can post.
+    const unreadable = !posted && !story.report.skipped && story.next.action === 'report-draft';
+    el.innerHTML = unreadable
+      ? `<div class="alert alert-warn">${icon('alert')}<div><b>This draft can't be reviewed here.</b> It has no "Jira" or "Sheet" section to comment on or post, so draft it again. Its text is below for reference.</div></div>
+        <details class="fold"><summary><h2>${icon('chevron')}The unreadable draft</h2></summary><div class="md">${markdown(text)}</div></details>`
+      : `<p class="small muted">A note, not a draft: nothing here would be posted.</p><div class="md">${markdown(text)}</div>`;
+    return;
+  }
   const busy = isRunning(story.key);
   const fb = getFeedback();
   const r = parseReport(text);
