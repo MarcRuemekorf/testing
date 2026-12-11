@@ -58,10 +58,19 @@ const noRetestOf = (f) => {
   const tested = [f.results?.runAt, ...(f.results?.cases ?? []).flatMap(c => [c.manual?.at, c.verdict?.at])].filter(Boolean);
   return d && !tested.some(at => at > d.at) ? d : null;
 };
+// A retest the last Jira check asked for (the ticket came back to QA Testing after the test), while
+// still open: a report posted or skipped after that check answers it, and so does "No retest needed".
+// The retest list itself only changes on the next Jira check, so it can't tell on its own.
+const retestOf = (f) => {
+  const status = readJson(join(CASES, '.status.json'));
+  const r = status?.retest?.find(x => x.key === f.key);
+  if (!r || noRetestOf(f)) return null;
+  const foundAt = status.keyChecks?.[f.key] ?? status.checkedAt ?? '';
+  return (f.report?.posted || f.report?.skipped) && f.report.at > foundAt ? null : r;
+};
 // So does a run after the report on a ticket Jira sent back for a retest. Any other rerun of a
 // reported story (a check, say) leaves the posted report standing.
-const retestAfterReport = (f) => f.report?.posted && f.results?.runAt > f.report.at && !noRetestOf(f)
-  && Boolean(readJson(join(CASES, '.status.json'))?.retest?.some(r => r.key === f.key));
+const retestAfterReport = (f) => f.report?.posted && f.results?.runAt > f.report.at && Boolean(retestOf(f));
 
 const stageOf = (f) => {
   if (f.report?.skipped) return 'skipped';
@@ -203,6 +212,7 @@ const readStory = (key, full = false) => {
   const pending = readJson(join(dir, '.rerun.json'));
   s.rerunPending = pending && !(mtime(join(dir, 'results.json')) > mtime(join(dir, '.rerun.json'))) ? pending : null;
   s.noRetest = noRetestOf(s);
+  s.retest = retestOf(s);
   s.stage = stageOf(s);
   s.manualOpen = manualOpen(s);
   s.reportedEarly = Boolean(s.report?.posted) && s.manualOpen > 0;
@@ -227,7 +237,7 @@ const listStories = () => {
       counts: { cases: cases.length, e2e: cases.filter(c => c.automation === 'e2e').length, open: s.cases?.openQuestions?.length ?? 0, manual: cases.length - cases.filter(c => c.automation === 'e2e').length, manualOpen: manualOpen(s) },
       summaryCounts: s.results?.summary ?? null,
       rowState: s.results?.row?.sheetState ?? null,
-      reported: Boolean(s.report?.posted), reportedEarly: s.reportedEarly, noRetest: s.noRetest,
+      reported: Boolean(s.report?.posted), reportedEarly: s.reportedEarly, noRetest: s.noRetest, retest: s.retest,
       // A result some cases are still missing: shown as "so far", never recorded (context.md).
       rowPartial: Boolean(s.results?.row) && s.manualOpen > 0 && !s.reportedEarly,
     };

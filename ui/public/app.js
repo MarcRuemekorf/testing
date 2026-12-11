@@ -321,7 +321,6 @@ const checkedAt = (key) => overview.jira?.keyChecks?.[key] ?? overview.jira?.che
 const movedBy = (key) => { const m = overview.moves?.[key]; const c = checkedAt(key); return m && (!c || m.at > c) ? m : null; };
 const jiraStatus = (key) => movedBy(key)?.lane ?? overview.jira?.statuses?.[key] ?? null;
 const jiraChecking = (key) => overview.jobs.some(j => j.state === 'running' && (j.key === 'JIRA' || j.key === 'SESSION' || (j.action === 'jira-check' && j.key === key)));
-const jiraRetest = (key) => overview.jira?.retest?.find(m => m.key === key) ?? null;
 // A sheet whose own Jira column lags behind holds no task for the tester: that column isn't theirs to
 // write (it follows the sheet's Jira Status tab), so it never keeps a story waiting on Jira.
 const sheetLags = (f) => f.kind ? f.kind === 'sheet-lags' : /Jira column lags/i.test(f.flag ?? '');
@@ -347,7 +346,7 @@ const ownerPill = (o) => o?.state === 'unclaimed' ? `<span class="pill" title="S
 const placeOf = (s) => {
   if (s.owner?.state === 'other') return { group: 'other', line: `${s.owner.tester}'s row: archive it`, rank: 0 };
   const done = s.jiraOnly || ['reported', 'skipped'].includes(s.stage);
-  if (done && jiraRetest(s.key) && !s.noRetest) return { group: 'test', line: `Back in QA Testing since your test on ${jiraRetest(s.key).testDate || 'an unknown date'}: test it again`, rank: 0 };
+  if (done && s.retest) return { group: 'test', line: `Back in QA Testing since your test on ${s.retest.testDate || 'an unknown date'}: test it again`, rank: 0 };
   if (done) {
     const lane = jiraStatus(s.key), want = MOVE_TO[s.rowState];
     if (!lane) return { group: 'jira', line: 'Jira lane unknown: check Jira', rank: 1 };
@@ -873,7 +872,7 @@ const nextCard = () => {
     <div class="buttons"><button class="primary" data-skip="confirm">${icon('check')} Skip report</button><button data-skip="cancel">Cancel</button></div></div>`;
   // Jira sent the ticket back after the report. Usually a retest, but not when, say, the defect moved
   // to a Bug of its own: the tester can say so, which keeps the posted report and the sheet as they are.
-  const retest = (story.report?.posted || story.report?.skipped) && !story.noRetest && jiraRetest(story.key);
+  const retest = (story.report?.posted || story.report?.skipped) && story.retest;
   const retested = retest && story.stage === 'tested';
   if (retest && noRetestFor === story.key) return `<div class="next-card"><div class="label">No retest needed</div><div class="what">Why does this ticket need no retest?</div>
     <input class="skip-reason" id="noretest-reason" maxlength="500" placeholder="Optional, for example: defect moved to MAK-123">
