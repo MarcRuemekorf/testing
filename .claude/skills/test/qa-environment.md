@@ -92,9 +92,12 @@ codes, tokens, or cookie values. Those live in `.env.e2e` and
 
 - The "Wil je updates ontvangen?" dialog can also cover the Overzicht at
   desktop width and blocks taps; close it with its "Sluiten".
-- The account without a billing account has no products: its desktop
-  Overzicht is the welcome screen ("Welkom bij Makkelijk!", with "Kies je
-  abonnement / Bereken je prijs / Check je adres / Kies je verzekering").
+- The account without a billing account has no products. Since 10-12-2026
+  its desktop Overzicht no longer shows the welcome screen's "Kies je
+  verzekering" tiles but a "Product toevoegen" list (Mobiel, Internet,
+  Energie, Verzekeringen) under "Welkom bij Makkelijk!". It now also has an
+  unfinished Woonverzekering order ("Verder gaan waar je … was gebleven?",
+  Hervatten / Nee, stoppen); the Verzekeringen link still opens the list.
   The account with one already has a home insurance, so its insurance list
   shows "Extra woning" instead of Woonverzekering.
 - /toevoegen redirects to the Overzicht; "Kies je product" is the popup of
