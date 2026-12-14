@@ -1116,13 +1116,15 @@ const parseSheet = (body) => {
   let i = at + 2; const rows = [];
   for (; i < lines.length && lines[i].startsWith('|'); i++) {
     const c = split(lines[i]);
+    // The draft may annotate the row ("183 (key MAK-68 checked, not moved)"): a cell address takes only its number.
+    const rowNo = c[1].match(/^\d+/)?.[0] ?? c[1];
     // line and raw: the row and each cell exactly as in report.md, for the tester's edits.
     rows.push({ tab: c[0], row: c[1], line: lines[i], cells: head.slice(2).map((h, j) => {
       const raw = c[j + 2] ?? '';
       // Whatever the draft calls it, permission is only given here, at approval.
       const clean = raw.replace(/\((?:needs |no )?permission[^)]*\)/gi, '').trim();
       const [from, to] = clean.includes('→') ? clean.split(/\s*→\s*/, 2) : [clean, null];
-      return { column: h, cell: COLUMN[h] ? `${COLUMN[h]}${c[1]}` : null, from, to, raw, needs: overwrites(from, to) || /needs permission/i.test(raw) };
+      return { column: h, cell: COLUMN[h] ? `${COLUMN[h]}${rowNo}` : null, from, to, raw, needs: overwrites(from, to) || /needs permission/i.test(raw) };
     }) });
   }
   return { rows, rest: [...lines.slice(0, at), ...lines.slice(i)].join('\n').trim() };

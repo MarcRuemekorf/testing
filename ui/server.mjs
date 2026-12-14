@@ -371,7 +371,10 @@ Feedback (JSON): ${JSON.stringify(feedback)}` : ''}`,
     };
   },
   'report-post': (key, body) => {
-    const cells = (body?.permittedCells ?? []).filter(c => /^[A-Z]+\d+$/.test(c));
+    const cells = body?.permittedCells ?? [];
+    // A permission the tester ticked is never dropped silently: posting without it would keep the old values.
+    const bad = cells.filter(c => !/^[A-Z]+\d+$/.test(c));
+    if (bad.length) throw new Error(`Not a cell address: ${bad.join(', ')}. Nothing was posted.`);
     return {
       title: `Post the report for ${key}`,
       prompt: `/report ${key}`,
