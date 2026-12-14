@@ -31,6 +31,12 @@ QA wants it checked. Both feed the plan.
      it to fill those fields. Where it disagrees with the acceptance
      criteria, follow `context.md` (typically: the ticket's acceptance
      criteria win).
+   - `attachments.json`, when the tester fetched the story's attachments:
+     each file's summary. One marked `essential` (a design, a spec, a
+     recording of the bug) supplies expected results, steps and test data:
+     use it and name the file in the case. One marked `context` only
+     informs. An attachment never adds an acceptance criterion: where it
+     disagrees with or goes beyond the criteria, ask in `openQuestions`.
    - Points the context lists as open decisions are not expected results.
      Leave them out of `expected`, and mention them in `openQuestions`.
    - **Ticket rows** (`rowModel: "ticket"` in `config.json`): the sheet row

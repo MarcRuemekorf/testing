@@ -539,3 +539,32 @@ button.primary.danger:hover { background: #d92d20; filter: brightness(1.08); }
 .item .key { display: inline-flex; align-items: center; gap: 6px; }
 .running-spin { width: 11px; height: 11px; flex: none; border: 1.6px solid var(--line); border-top-color: var(--accent); border-radius: 50%; animation: spin .9s linear infinite; }
 @media (prefers-reduced-motion: reduce) { .running-spin { animation-duration: 2.5s; } }
+
+/* Attachments: one line per file, the summary on click; files that aren't essential folded together. */
+.att-list { display: flex; flex-direction: column; gap: 6px; }
+.att { border: 1px solid var(--line); border-radius: 8px; }
+.att > summary { list-style: none; cursor: pointer; display: flex; align-items: center; gap: 10px; padding: 7px 10px; min-width: 0; }
+.att > summary::-webkit-details-marker { display: none; }
+.att > summary:hover { background: var(--hover); border-radius: 8px; }
+.att-kind { flex: none; width: 44px; font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .03em; color: var(--muted); }
+.att-main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.att-name, .att-why { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.att-name { font-size: 13px; font-weight: 600; }
+.att-why { font-size: 12px; color: var(--muted); }
+.att[open] .att-why { white-space: normal; }
+.att-body { padding: 0 10px 10px 64px; font-size: 13px; }
+.att-body p { margin: 6px 0 0; }
+.att-more { margin-top: 10px; }
+.att-more > summary { list-style: none; cursor: pointer; display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--muted); padding: 4px 0; }
+.att-more > summary::-webkit-details-marker { display: none; }
+.att-more > summary .icon { width: 14px; height: 14px; transition: transform .15s; }
+.att-more[open] > summary .icon { transform: rotate(90deg); }
+.att-more > summary:hover { color: var(--accent); }
+.att-more > .att-list { margin-top: 6px; }
+.att-foot { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-top: 12px; }
+@media (max-width: 560px) { .att-body { padding-left: 10px; } .att-kind { width: auto; } }
+
+/* A result /test proposes from the developers' attachments: the tester adopts it into the form. */
+.proof:not(.alert) { margin-top: 8px; padding: 10px 12px; border: 1px dashed var(--line); border-radius: 8px; }
+.proof:not(.alert) p { margin: 6px 0 8px; }
+.proof.alert { margin: 8px 0 0; }

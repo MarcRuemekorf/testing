@@ -162,7 +162,12 @@ without its own row, use its parent story instead and say so.
    issue type, status **and status category** (the report skill uses the
    status category), project key, description, acceptance criteria,
    components, labels, fix versions, linked issues (key, link type,
-   summary, status), and the parent epic.
+   summary, status), the parent epic, and the attachments.
+   - **Attachments**: list them only (fetch the issue with the `attachment`
+     field): id, file name, type, size, who added it and when. Never
+     download one here. Most are extra context, so the tester fetches a
+     story's attachments when needed, with the Fetch attachments button on
+     its page in the testing UI.
    - Acceptance criteria may be in a custom field, in a description section
      ("Acceptance criteria", "AC", "Given/When/Then"), or in a checklist.
      Look in all three. Copy them **verbatim**, number them `AC1`, `AC2`, ...
@@ -246,6 +251,14 @@ the session:
 
 | Key | Link type | Summary | Status |
 | --- | --- | --- | --- |
+
+## Attachments
+
+| Id | File | Type | Size | Added |
+| --- | --- | --- | --- | --- |
+| <attachment id> | <file name> | <mime type> | <size, such as 1.2 MB> | <author>, <DD-MM-YYYY> |
+
+<or "None." when the story has no attachments>
 
 ## Sheet rows
 

@@ -515,6 +515,54 @@ const jiraLine = () => `
       : '<span class="muted">Jira status not checked yet</span>'}
     <button class="icon-btn" data-jira-check title="Check this ticket in Jira (about half a minute)" aria-label="Check ${esc(story.key)} in Jira" ${jiraChecking(story.key) || isRunning(story.key) ? 'disabled' : ''}>${icon('refresh')}</button>
   </div>`;
+// Collect lists a story's attachments; the tester fetches them (download and read) when they matter.
+const RELEVANCE = { essential: ['Essential', 'bad'], context: ['Context', 'info'], none: ['Not relevant', ''] };
+const attachmentsSection = (section) => {
+  const fetched = story.attachments, listed = story.source?.attachments;
+  const running = isRunning(story.key);
+  if (!fetched && listed && !listed.length) return section('Attachments', '<p class="muted">None in Jira at collect.</p>');
+  const button = `<button data-action="attachments" ${running ? 'disabled' : ''}>${icon('refresh')} ${fetched ? 'Fetch again' : 'Fetch attachments'}</button>`;
+  if (!fetched) return section('Attachments', `
+    ${listed ? `<ul class="plain">${listed.map(a => `<li>${esc(a.filename)} <span class="muted">· ${esc(a.mimeType)} · ${esc(a.size)} · ${esc(a.added)}</span></li>`).join('')}</ul>`
+      : '<p class="muted">Not listed at collect: fetching checks Jira for them.</p>'}
+    <p class="small muted">Fetching downloads each file and reads it (images, PDFs, video stills), with a summary of what it adds for testing.</p>
+    <div class="buttons">${button}</div>`);
+  // A plan made before the fetch didn't see the summaries.
+  const stale = story.cases?.preparedAt && fetched.fetchedAt > story.cases.preparedAt && fetched.files?.some(f => f.relevance === 'essential');
+  // A test run checks Jira for files added since this fetch.
+  const added = story.attachmentsCheck?.checkedAt > fetched.fetchedAt ? story.attachmentsCheck.newFiles ?? [] : [];
+  const files = fetched.files ?? [];
+  const essential = files.filter(f => f.relevance === 'essential'), rest = files.filter(f => f.relevance !== 'essential');
+  const restCounts = ['context', 'none'].map(r => [rest.filter(f => f.relevance === r).length, RELEVANCE[r][0].toLowerCase()]).filter(([n]) => n).map(([n, l]) => `${n} ${l}`);
+  return section('Attachments', `
+    ${added.length ? `<div class="alert alert-info">${icon('alert')}<div><b>${plural(added.length, 'new file')} in Jira since this fetch:</b> ${added.map(f => esc(f.filename)).join(', ')}. Fetch again to read ${added.length > 1 ? 'them' : 'it'}.</div></div>` : ''}
+    <div class="att-list">${essential.map(attachmentCard).join('') || '<p class="muted small">No attachment is essential to this story.</p>'}</div>
+    ${rest.length ? `<details class="att-more" data-fold-id="att-more"${openFolds.has('att-more') ? ' open' : ''}>
+      <summary>${icon('chevron')} ${plural(rest.length, 'more file')}: ${esc(restCounts.join(', '))}</summary>
+      <div class="att-list">${rest.map(attachmentCard).join('')}</div>
+    </details>` : ''}
+    ${(fetched.notFetched ?? []).map(f => `<p class="small">${esc(f.filename)} <span class="pill">Not fetched</span> <span class="muted">${esc(f.reason)}</span></p>`).join('')}
+    ${stale ? `<div class="alert alert-warn">${icon('alert')}<div>Fetched after the test plan was made, and an attachment is essential: prepare again to use it.</div></div>` : ''}
+    <div class="att-foot"><span class="small muted">${plural(files.length, 'file')} · fetched ${esc(fmt(fetched.fetchedAt))}</span>${button}</div>`);
+};
+const ATT_KIND = { image: 'Image', pdf: 'PDF', video: 'Video', text: 'Text', 'not read': 'File' };
+// One line per file (kind, name, relevance, why); the summary and the file open on click.
+const attachmentCard = (f) => {
+  const [label, tone] = RELEVANCE[f.relevance] ?? [f.relevance, ''];
+  const name = String(f.filename).replace(new RegExp(`^${story.key}[-_ ]`, 'i'), '');
+  const id = `att-${f.id}`;
+  return `<details class="att" data-fold-id="${esc(id)}"${openFolds.has(id) ? ' open' : ''}>
+    <summary>
+      <span class="att-kind">${esc(ATT_KIND[f.readAs] ?? 'File')}</span>
+      <span class="att-main"><span class="att-name" title="${esc(f.filename)}">${esc(name)}</span><span class="att-why">${esc(f.why ?? '')}</span></span>
+      <span class="pill ${tone}">${esc(label)}</span>
+    </summary>
+    <div class="att-body">
+      ${f.summary ? `<p>${esc(f.summary)}</p>` : ''}
+      <p class="small muted">${[f.author, f.created].filter(Boolean).map(esc).join(' · ')} · <a href="/api/stories/${esc(story.key)}/attachments/${esc(f.id)}" target="_blank" rel="noopener">Open file</a></p>
+    </div>
+  </details>`;
+};
 const checkOne = async () => {
   try { await api(`/api/stories/${story.key}/jira-check`, { method: 'POST' }); await refresh(); } catch (e) { alert(e.message); }
 };
@@ -642,6 +690,8 @@ const renderDetail = () => {
     ${section('Acceptance criteria', acs.length ? `<ol class="ac-list">${acs.map(a => `
       <li><span class="ac-id">${esc(a.id)}</span><div><p>${esc(a.text)}</p>${c ? `<span class="cover">${esc((c.coverage?.[a.id] ?? []).map(short).join(', ') || 'not covered')}</span>` : ''}</div></li>`).join('')}</ol>` : '<p class="muted">None found.</p>')}
 
+    ${attachmentsSection(section)}
+
     ${c ? section('Test plan', `<ol class="case-list">${c.cases.map(k => `
       <li>
         <div class="case-head"><span class="case-id">${esc(short(k.id))}</span><span class="case-title">${esc(k.title)}</span>${k.automation === 'e2e' ? '<span class="pill info">e2e</span>' : '<span class="pill">manual</span>'}</div>
@@ -653,6 +703,7 @@ const renderDetail = () => {
           ${k.acRefs?.length ? `<dt>Covers</dt><dd>${esc(k.acRefs.join(', '))}</dd>` : ''}
         </dl>
         ${manualBlock(k)}
+        ${proofLine(k)}
       </li>`).join('')}</ol>`) : ''}
 
     ${c?.openQuestions?.length ? section('Open questions', planQuestions(c.openQuestions, running)) : ''}
@@ -667,6 +718,7 @@ const renderDetail = () => {
   detailEl.querySelectorAll('[data-fold-id]').forEach(d => d.ontoggle = () => { d.open ? openFolds.add(d.dataset.foldId) : openFolds.delete(d.dataset.foldId); });
   markStuck();
   detailEl.querySelectorAll('.manual').forEach(bindManual);
+  detailEl.querySelectorAll('[data-proof]').forEach(bindProof);
   const archive = detailEl.querySelector('[data-archive]');
   if (archive) archive.onclick = () => archiveStory(story.key);
   bindPlanQuestions();
@@ -816,6 +868,31 @@ const manualBlock = (k) => {
           ${done ? `<button class="linkish danger" data-manual="clear">${e2e ? 'Remove verdict' : 'Remove result'}</button>` : ''}
         </div>` : done || e2e ? '<div class="manual-actions"><button data-manual="cancel">Cancel</button></div>' : ''}
     </div>`;
+};
+// What /test read in the developers' attachments for a case. On a manual case without a result it
+// proposes one, which only counts once the tester saves it; on an e2e case it never changes the run.
+const proofFiles = (p) => (p.files ?? []).map(f => `<a href="/api/stories/${esc(story.key)}/attachments/${esc(f.id)}" target="_blank" rel="noopener">${esc(String(f.filename).replace(new RegExp(`^${story.key}[-_ ]`, 'i'), ''))}</a>`).join(', ');
+const proofLine = (k) => {
+  const p = resultOf(k)?.proof;
+  if (!p) return '';
+  if (k.automation === 'e2e') return p.conflict ? `<div class="alert alert-warn proof">${icon('alert')}<div><b>Developer proof disagrees with the run.</b> ${esc(p.conflict)} <span class="small muted">(${proofFiles(p)})</span></div></div>` : '';
+  if (manualOf(k) || !p.proposed || manualDrafts.has(k.id) || story.owner?.state === 'other') return '';
+  return `<div class="proof" data-proof="${esc(k.id)}">
+    <div class="small"><span class="muted">Proposed from developer proof</span> ${statePill(p.proposed)}</div>
+    <p class="small">${esc(p.says)} <span class="muted">(${proofFiles(p)})</span></p>
+    <button data-use-proof ${isRunning(story.key) ? 'disabled' : ''}>${icon('check')} Use this</button>
+    <span class="small muted">You still save the result yourself.</span>
+  </div>`;
+};
+const bindProof = (el) => {
+  const id = el.dataset.proof;
+  const k = story.cases.cases.find(c => c.id === id), p = resultOf(k).proof;
+  const names = (p.files ?? []).map(f => f.filename).join(', ');
+  el.querySelector('[data-use-proof]').onclick = () => {
+    manualDrafts.set(id, { result: p.proposed, note: `From the developer's proof (${names}), not seen on QA myself: ${p.says}` });
+    render();
+    detailEl.querySelector(`.manual[data-case="${CSS.escape(id)}"] .manual-input`)?.focus();
+  };
 };
 const bindManual = (el) => {
   const id = el.dataset.case;

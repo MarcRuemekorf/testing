@@ -100,6 +100,13 @@ Jira nor the sheet, and name the cases that still need a result.
   and what happened. The run's screenshots and trace still belong to the
   case.
 
+- **Developer proof** (`proof` on a case, see the test skill): a manual
+  result the tester took over from it says so in its note; keep that in
+  the post, so a pass based on the developer's evidence isn't read as seen
+  on QA. An e2e case with a `proof.conflict` goes into the post for that
+  ticket in one line (the run's result stands): it usually means the fix
+  isn't deployed to QA yet, which the developers need to know.
+
 Before drafting, **re-fetch the story's current status** from Jira. The
 status in `results.json` may be stale, and it decides the route.
 
