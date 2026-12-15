@@ -717,7 +717,8 @@ const renderDetail = () => {
   if (claim) claim.onclick = () => claimStory(story);
   detailEl.querySelectorAll('[data-fold-id]').forEach(d => d.ontoggle = () => { d.open ? openFolds.add(d.dataset.foldId) : openFolds.delete(d.dataset.foldId); });
   markStuck();
-  detailEl.querySelectorAll('.manual').forEach(bindManual);
+  // Only editable blocks carry their case; another tester's story shows results read-only.
+  detailEl.querySelectorAll('.manual[data-case]').forEach(bindManual);
   detailEl.querySelectorAll('[data-proof]').forEach(bindProof);
   const archive = detailEl.querySelector('[data-archive]');
   if (archive) archive.onclick = () => archiveStory(story.key);
