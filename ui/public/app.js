@@ -554,7 +554,7 @@ const attachmentCard = (f) => {
   return `<details class="att" data-fold-id="${esc(id)}"${openFolds.has(id) ? ' open' : ''}>
     <summary>
       <span class="att-kind">${esc(ATT_KIND[f.readAs] ?? 'File')}</span>
-      <span class="att-main"><span class="att-name" title="${esc(f.filename)}">${esc(name)}</span><span class="att-why">${esc(f.why ?? '')}</span></span>
+      <span class="att-main"><span class="att-head"><span class="att-name" title="${esc(f.filename)}">${esc(name)}</span>${f.acRefs?.length ? `<span class="att-acs">${esc(f.acRefs.join(', '))}</span>` : ''}</span><span class="att-why">${esc(f.why ?? '')}</span></span>
       <span class="pill ${tone}">${esc(label)}</span>
     </summary>
     <div class="att-body">

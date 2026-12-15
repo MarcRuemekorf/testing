@@ -543,13 +543,17 @@ button.primary.danger:hover { background: #d92d20; filter: brightness(1.08); }
 /* Attachments: one line per file, the summary on click; files that aren't essential folded together. */
 .att-list { display: flex; flex-direction: column; gap: 6px; }
 .att { border: 1px solid var(--line); border-radius: 8px; }
-.att > summary { list-style: none; cursor: pointer; display: flex; align-items: center; gap: 10px; padding: 7px 10px; min-width: 0; }
+/* Pinned to the first line: opening a card wraps its why line, and only the card's bottom moves. */
+.att > summary { list-style: none; cursor: pointer; display: flex; align-items: flex-start; gap: 10px; padding: 7px 10px; min-width: 0; }
 .att > summary::-webkit-details-marker { display: none; }
 .att > summary:hover { background: var(--hover); border-radius: 8px; }
-.att-kind { flex: none; width: 44px; font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .03em; color: var(--muted); }
+.att-kind { flex: none; width: 44px; line-height: 18px; font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .03em; color: var(--muted); }
 .att-main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .att-name, .att-why { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.att-name { font-size: 13px; font-weight: 600; }
+.att-head { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+.att-name { font-size: 13px; font-weight: 600; line-height: 18px; min-width: 0; }
+.att-acs { flex: none; font-size: 11px; font-weight: 600; color: var(--accent); }
+.att > summary > .pill { flex: none; line-height: 16px; }
 .att-why { font-size: 12px; color: var(--muted); }
 .att[open] .att-why { white-space: normal; }
 .att-body { padding: 0 10px 10px 64px; font-size: 13px; }
