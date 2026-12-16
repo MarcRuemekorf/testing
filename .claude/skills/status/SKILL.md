@@ -67,7 +67,9 @@ its other sheet-vs-Jira flags: the tester accepted the lane Jira gave it.
      `runAt` in `results.json`, and the timestamp of the "Posted" section.
    - **Out of date**: a stage older than the stage before it, such as a
      `cases.json` prepared before the latest collect, or a `results.json`
-     run before the latest prepare. Name the stage to run again.
+     run before the latest prepare. Name the stage to run again. A
+     `results.json` without a result for an `e2e` case of the plan always
+     needs `/test` again, whatever the dates say.
    - **Prepared**: the number of cases, how many are `e2e` and how many
      `manual`. A story with no `e2e` case has nothing for `/test` to run:
      say so.
@@ -78,7 +80,11 @@ its other sheet-vs-Jira flags: the tester accepted the lane Jira gave it.
    - **Reported**: how many cases have `recordedInSheet` and `reportedAs`.
      Cases with a result but neither are still waiting for `/report`. A
      `report.md` with drafts but no "Posted" section means a report was
-     drafted but not confirmed.
+     drafted but not confirmed, unless it posts nothing: its
+     `report.json` lists no `posts` and no `cells` (give its
+     `nothingToPost`), or, without a `report.json`, it has no
+     `## Jira:` section and no sheet cell with `old → new`. Such a draft
+     is not waiting for approval: give the step it waits for instead.
 4. **Open questions.** Gather `openQuestions` from every `cases.json` of
    the stories shown. A question is an object (see
    `.claude/skills/refine/question-format.md`): show its `question` line;

@@ -105,11 +105,20 @@ const nextStep = (s) => {
     case 'collected': return { label: 'Prepare the test plan', action: 'prepare' };
     case 'prepared': return e2e ? { label: 'Run the tests', action: 'test' } : { label: `${manualOpen(s)} manual cases to test`, action: null };
     case 'tested': {
+      const behind = runBehind(s);
+      if (behind) return { label: behind.label, action: 'test' };
       const open = manualOpen(s);
       if (open) return { label: `${open} manual case${open > 1 ? 's' : ''} to test`, action: null };
-      return s.results?.row ? { label: 'Draft the report', action: 'report-draft' } : { label: 'Nothing automated: row left unchanged', action: null };
+      // A draft that posts nothing, made after the last result: it says why, and what it waits for.
+      const r = s.report;
+      if (r && !r.posted && !r.skipped && r.at > (s.resultsAt ?? '')) return r.questions
+        ? { label: 'Answer the draft\'s open questions, then redraft', action: 'report-draft' }
+        : { label: `The draft posts nothing${r.nothingToPost ? `: ${r.nothingToPost}` : ''}`, action: null };
+      return s.results?.row ? { label: 'Every case has a result: draft the report', action: 'report-draft' } : { label: 'Nothing automated: row left unchanged', action: null };
     }
     case 'drafted': {
+      const behind = runBehind(s);
+      if (behind) return { label: behind.label, action: 'test' };
       const open = manualOpen(s);
       return open ? { label: `${open} manual case${open > 1 ? 's' : ''} to test before posting`, action: null } : { label: 'Review and approve the report', action: 'report-post' };
     }
@@ -119,13 +128,45 @@ const nextStep = (s) => {
   }
 };
 
+// A Jira post's heading: "## Jira: comment on …" (report, step 4), or an older draft's "## Jira draft".
+// "## Jira status" and other notes about the ticket are not posts.
+const JIRA_POST = /^## Jira(?::|[ \t]*$|[ \t]+(?:drafts?|comment|bug)\b)/gim;
+// What the draft posts, as the report skill lists it in report.json next to report.md. It holds while
+// it is at least as new as report.md: a redraft rewrites both, and an edit in the UI keeps it current.
+const reportPlanOf = (dir) => {
+  const at = mtime(join(dir, 'report.json')), md = mtime(join(dir, 'report.md'));
+  const plan = at && md && at >= md ? readJson(join(dir, 'report.json')) : null;
+  return plan && Array.isArray(plan.posts) && Array.isArray(plan.cells) ? plan : null;
+};
+
 // Posted only when a "Posted" section follows the last draft: a redraft after posting is a new draft.
 // Skipped when the tester's "Skipped" section comes last: the story needs no report.
-const reportState = (text) => {
+// A draft is something to approve only when it posts something: report.json says so, or, for drafts
+// from before it, a Jira post or a sheet cell that changes ("old → new"). A Sheet table where every
+// cell stays, beside notes, posts nothing.
+const reportState = (text, plan = null) => {
   const last = (re) => Math.max(-1, ...[...text.matchAll(re)].map(m => m.index));
-  const draftAt = last(/^## (Jira|Sheet)\b/gm), postedAt = last(/^## Posted/gm), skippedAt = last(/^## Skipped/gm);
+  const draftAt = Math.max(last(JIRA_POST), last(/^## Sheet\b/gm)), postedAt = last(/^## Posted/gm), skippedAt = last(/^## Skipped/gm);
   const skipped = skippedAt > Math.max(draftAt, postedAt);
-  return { draft: draftAt >= 0, posted: postedAt > draftAt, skipped, skipReason: skipped ? text.slice(skippedAt).match(/^- Reason: (.*)$/m)?.[1] ?? null : null };
+  const sheetChanges = [...text.matchAll(/^## Sheet\b[^\n]*\n([\s\S]*?)(?=^## |(?![\s\S]))/gm)].some(m => m[1].includes('→'));
+  const postable = plan ? plan.posts.length + plan.cells.length > 0 : last(JIRA_POST) >= 0 || sheetChanges;
+  // Questions of the open draft (after the last "Posted" section) that the tester answers before it posts.
+  const questions = /^## (Open )?questions\b[^\n]*\n+\s*\S/im.test(text.slice(Math.max(0, postedAt)).replace(/^## Posted[\s\S]*?(?=^## )/m, ''));
+  return {
+    draft: draftAt >= 0 && postable, posted: postedAt > draftAt, skipped, skipReason: skipped ? text.slice(skippedAt).match(/^- Reason: (.*)$/m)?.[1] ?? null : null,
+    nothingToPost: !postable ? plan?.nothingToPost ?? null : null, questions,
+  };
+};
+
+// The e2e cases the last run doesn't answer: a case without a result, or a plan that changed after the
+// tests were written (planDigest, as /test records it). Results of another plan can't be reported.
+const runBehind = (s) => {
+  if (!s.results || !s.cases) return null;
+  const missing = s.cases.cases.filter(c => c.automation === 'e2e' && !s.results.cases?.some(r => r.id === c.id)).length;
+  const changed = Boolean(s.results.planDigest) && s.results.planDigest !== planDigest(s.cases);
+  if (!missing && !changed) return null;
+  const why = [changed && 'The test plan changed after the last run', missing && `${missing} check${missing > 1 ? 's' : ''} without a result`].filter(Boolean).join(', ');
+  return { missing, changed, label: `${why}: run the tests` };
 };
 
 // The tester skips the report of a story that needs none, with the reason, or undoes that.
@@ -149,7 +190,10 @@ const editReport = (key, { old, text: next }) => {
   }
   if (found.length !== 1) throw new Error('The draft changed since you opened it: reload and edit again');
   const at = found[0];
+  const plan = reportPlanOf(join(CASES, key));
   writeFileSync(path, text.slice(0, at) + next + text.slice(at + old.length));
+  // An edit changes a post or a cell's value, not what is posted: report.json still holds.
+  if (plan) { const now = new Date(); utimesSync(join(CASES, key, 'report.json'), now, now); }
   return readStory(key, true);
 };
 
@@ -213,8 +257,9 @@ const readStory = (key, full = false) => {
     attachments: readJson(join(dir, 'attachments.json')),
     // Written by /test: files in Jira that the last fetch doesn't have.
     attachmentsCheck: readJson(join(dir, '.attachments-check.json')),
-    // A report.md counts as a draft only when it holds what would be posted (a Jira or Sheet section).
-    report: reportText ? { ...reportState(reportText), text: full ? reportText : undefined, at: mtime(join(dir, 'report.md')) } : null,
+    // A report.md counts as a draft only when it posts something (reportState).
+    report: reportText ? { ...reportState(reportText, reportPlanOf(dir)), text: full ? reportText : undefined, at: mtime(join(dir, 'report.md')) } : null,
+    resultsAt: mtime(join(dir, 'results.json')),
   };
   const testFile = `tests/${key.toLowerCase()}.e2e.ts`;
   s.testFile = existsSync(join(ROOT, testFile)) ? testFile : null;
@@ -374,7 +419,7 @@ The tests already ran without you (scripts/rerun.mjs): test-cases/${key}/.rerun.
     return {
       title: feedback.length ? `Redraft the report for ${key} (${feedback.length} comment${feedback.length > 1 ? 's' : ''})` : `Draft the report for ${key}`,
       prompt: `/report ${key}`,
-      system: `${HEADLESS} Draft only: do steps 0 to 4b, write test-cases/${key}/report.md, and stop before section 5. Follow the layout in step 4 exactly: one draft, each post a "## Jira…" section and the sheet table under "## Sheet", never alternative drafts; a choice of route goes under "## Open questions". The write tools are disabled in this run; the tester reviews the draft in the UI. Put every question the tester must answer before posting in report.md under "## Open questions", as a JSON array in the format of .claude/skills/refine/question-format.md (one-line question, at most 5 lines of context, an answer type that fits); leave the section out when there are none. Permission to overwrite a cell is only ever given in the UI when the tester approves: mark every such cell "(needs permission)" in the Sheet table, never "(permission given)", even when the tester said so in feedback. End with a short summary of the drafts, the routing, and every sheet cell marked "needs permission".${feedback.length ? `
+      system: `${HEADLESS} Draft only: do steps 0 to 4b, write test-cases/${key}/report.md, and stop before section 5. Follow the layout in step 4 exactly: one draft, each post a "## Jira: …" section and the sheet table under "## Sheet", never alternative drafts; a choice of route goes under "## Open questions"; no other heading starts with "Jira" or "Sheet". After report.md, write test-cases/${key}/report.json as step 4 says: the posts and changed cells, or nothingToPost with the reason. The write tools are disabled in this run; the tester reviews the draft in the UI. Put every question the tester must answer before posting in report.md under "## Open questions", as a JSON array in the format of .claude/skills/refine/question-format.md (one-line question, at most 5 lines of context, an answer type that fits); leave the section out when there are none. Permission to overwrite a cell is only ever given in the UI when the tester approves: mark every such cell "(needs permission)" in the Sheet table, never "(permission given)", even when the tester said so in feedback. End with a short summary of the drafts, the routing, and every sheet cell marked "needs permission".${feedback.length ? `
 
 The tester reviewed the current draft in test-cases/${key}/report.md and left the feedback below, each point with the part of the draft it is about ("where") and the text they selected ("quote"). Redraft: apply every point, and keep the rest of the draft as it is unless a point requires changing it. Points whose "where" is "Open question" are the tester's answers to the question in "quote": use them in the draft, and leave answered questions out of "## Open questions". The rules in test-cases/context.md still apply: when a point conflicts with one, keep the rule and say so. End report.md with a section "## Feedback applied" that lists each point and what you changed for it (or why you didn't).
 
@@ -390,7 +435,7 @@ Feedback (JSON): ${JSON.stringify(feedback)}` : ''}`,
     return {
       title: `Post the report for ${key}`,
       prompt: `/report ${key}`,
-      system: `${HEADLESS} The tester reviewed the draft in test-cases/${key}/report.md in the testing UI and confirmed it at ${new Date().toISOString()}: post exactly that draft (section 5) and record it (section 6). Do not redraft. Permission to overwrite existing values is given for these cells only: ${cells.length ? cells.join(', ') : 'none'}. Any other cell that already holds a value keeps it. If something changed since the draft (a target cell, a Jira status, the rules), stop without posting and explain.`,
+      system: `${HEADLESS} The tester reviewed the draft in test-cases/${key}/report.md in the testing UI and confirmed it at ${new Date().toISOString()}: post exactly that draft (section 5) and record it (section 6). Do not redraft. Post only the Jira sections and sheet cells that test-cases/${key}/report.json lists, when that file is there; anything else in report.md is a note. Permission to overwrite existing values is given for these cells only: ${cells.length ? cells.join(', ') : 'none'}. Any other cell that already holds a value keeps it. If something changed since the draft (a target cell, a Jira status, the rules), stop without posting and explain.`,
       allowed: [...READ_TOOLS, ...POST_TOOLS], disallowed: NEVER,
     };
   },
@@ -682,8 +727,10 @@ const server = createServer(async (req, res) => {
     if ((m = p.match(/^\/api\/stories\/([A-Z0-9-]+)\/(prepare|test|report-draft|report-post)$/)) && req.method === 'POST' && KEY.test(m[1])) {
       if (m[2] === 'prepare' && !existsSync(join(CASES, m[1], 'source.md'))) return send(res, 400, { error: `${m[1]} isn't collected` });
       if (m[2].startsWith('report-')) {
-        const open = readStory(m[1]).manualOpen;
+        const s = readStory(m[1]), open = s.manualOpen, behind = runBehind(s);
         if (open) return send(res, 400, { error: `${m[1]} has ${open} manual case${open > 1 ? 's' : ''} without a result. Every case needs a result before the sheet and Jira are updated.` });
+        if (behind) return send(res, 400, { error: `${behind.label.replace(/: run the tests$/, '')}. Run the tests first: a report of the old run would record results of another plan.` });
+        if (m[2] === 'report-post' && !s.report?.draft) return send(res, 400, { error: `The draft for ${m[1]} posts nothing${s.report?.nothingToPost ? `: ${s.report.nothingToPost}` : ''}.` });
         // The draft's own open questions block posting: the post run would refuse anyway.
         const text = m[2] === 'report-post' ? readText(join(CASES, m[1], 'report.md')) ?? '' : '';
         const draft = text.slice(Math.max(0, text.lastIndexOf('\n## Posted')));

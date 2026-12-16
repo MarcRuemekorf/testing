@@ -359,10 +359,10 @@ const placeOf = (s) => {
     return { group: 'finished', line: `${s.stage === 'skipped' ? 'Report skipped' : 'Reported'} · ${lane}${s.noRetest ? ' · no retest needed' : ''}`, rank: 0 };
   }
   if (s.stage === 'collected') return { group: 'prepare', line: 'Prepare the test plan', rank: 0 };
-  if (s.next.action === 'test') return { group: 'test', line: 'Run the e2e tests', rank: 1 };
+  if (s.next.action === 'test') return { group: 'test', line: s.next.label, rank: 1 };
   const open = s.counts?.manualOpen ?? 0;
   if (open) return { group: 'test', line: `${plural(open, 'manual case')} to test${s.reportedEarly ? ' · result already in the sheet' : ''}`, rank: 2 };
-  if (s.next.action === 'report-draft') return { group: 'report', line: 'Every case has a result: draft the report', rank: 1 };
+  if (s.next.action === 'report-draft') return { group: 'report', line: s.next.label, rank: 1 };
   if (s.next.action === 'report-post') return { group: 'report', line: 'Review the draft and post it', rank: 0 };
   return { group: 'report', line: s.next.label, rank: 2 };
 };
@@ -1167,7 +1167,8 @@ const parseReport = (md) => {
       if (!Array.isArray(questions) || !questions.length) { questions = listItems(body); if (!questions.length && body) questions = [body]; }
       continue;
     }
-    if (/^Jira\b/.test(head)) {
+    // A post's heading, as the server reads it (JIRA_POST): "Jira status" and such are notes.
+    if (/^Jira(?::|\s*$|\s+(?:drafts?|comment|bug)\b)/i.test(head)) {
       const kind = /\bbug\b/i.test(head) ? 'bug' : /comment/i.test(head) ? 'comment' : 'other';
       const meta = head.replace(/^Jira:?\s*/, '').replace(/^(new )?bug,?\s*/i, '').replace(/^comment\s*/i, '');
       // A Bug is titled by its summary, which then isn't repeated in the body.
@@ -1250,12 +1251,15 @@ const sideReport = (el) => {
   const text = story.report?.text;
   if (!text) { el.innerHTML = '<p class="muted">No report yet. Drafting one shows here exactly what would be posted, before anything is.</p>'; return; }
   const { posted, draft } = story.report;
-  if (!draft) {
-    // A draft run that wrote report.md without "## Jira" or "## Sheet" sections left nothing the UI can post.
-    const unreadable = !posted && !story.report.skipped && story.next.action === 'report-draft';
-    el.innerHTML = unreadable
-      ? `<div class="alert alert-warn">${icon('alert')}<div><b>This draft can't be reviewed here.</b> It has no "Jira" or "Sheet" section to comment on or post, so draft it again. Its text is below for reference.</div></div>
-        <details class="fold"><summary><h2>${icon('chevron')}The unreadable draft</h2></summary><div class="md">${markdown(text)}</div></details>`
+  // A report blocked on questions has no Jira or Sheet section yet, but its questions still need answers.
+  const blocked = !draft && !posted && !story.report.skipped && parseReport(text).questions.length > 0;
+  if (!draft && !blocked) {
+    // A draft that posts nothing (no Jira post, no sheet cell that changes) has no Approve: it says why,
+    // and what comes first. Results newer than the draft ask for a new one.
+    el.innerHTML = !posted && !story.report.skipped
+      ? `<div class="alert alert-info">${icon('info')}<div><b>This draft posts nothing.</b> ${esc(story.report.nothingToPost ?? 'It has no Jira post and changes no sheet cell.')}
+          <p><b>Next:</b> ${esc(story.next.label)}</p></div></div>
+        <details class="fold"><summary><h2>${icon('chevron')}The draft</h2></summary><div class="md">${markdown(text)}</div></details>`
       : `<p class="small muted">A note, not a draft: nothing here would be posted.</p><div class="md">${markdown(text)}</div>`;
     return;
   }
@@ -1327,7 +1331,8 @@ const sideReport = (el) => {
 
     ${!posted && locked ? `<div class="approve-bar"><div class="alert alert-warn">${icon('alert')}<div><b>Not posted: this is ${esc(story.owner.tester)}'s story now.</b> The draft stays here for reference; archive the story to clear it from your inbox.</div></div></div>` : ''}
     ${!posted && !locked && story.manualOpen ? `<div class="approve-bar"><div class="alert alert-warn">${icon('alert')}<div><b>${plural(story.manualOpen, 'manual case')} without a result.</b> Every case needs a result before the sheet and Jira are updated. Record ${story.manualOpen > 1 ? 'them' : 'it'} in the test plan, then redraft.</div></div></div>` : ''}
-    ${!posted && !locked && !story.manualOpen ? `<div class="approve-bar">
+    ${!posted && !locked && !story.manualOpen && story.next.action === 'test' ? `<div class="approve-bar"><div class="alert alert-warn">${icon('alert')}<div><b>Not ready to post.</b> ${esc(story.next.label)}. This draft reports the old run; redraft after the tests.</div></div></div>` : ''}
+    ${!posted && !locked && !story.manualOpen && story.next.action !== 'test' ? `<div class="approve-bar">
       ${cells.some(c => c.needs) ? '<p class="small muted">A cell that already holds a value keeps it unless you allow overwriting it above.</p>' : ''}
       ${feedbackList()}
       ${open ? `<p class="small muted">Approve & post is available once no questions are open.</p>` : ''}

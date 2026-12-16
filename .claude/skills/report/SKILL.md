@@ -153,11 +153,34 @@ take comments on it, and post it:
   `## Open questions`, saying what the other answer changes (result,
   Bug or comment, lane). The answer comes back as feedback, and the
   redraft follows it.
-- Each Jira post is a level-2 section whose heading starts with `Jira`:
-  `## Jira: comment on <KEY>`, or `## Jira: new Bug, <link type> <KEY>`.
-  The sheet table is under `## Sheet`. Only these sections are posted.
+- Each Jira post is a level-2 section whose heading starts with `Jira:`
+  (with the colon): `## Jira: comment on <KEY>`, or
+  `## Jira: new Bug, <link type> <KEY>`. The sheet table is under
+  `## Sheet`. Only these sections are posted.
 - Everything else (checks, routing, reminders) goes in other level-2
-  sections, and nothing nests a post one level deeper.
+  sections, and nothing nests a post one level deeper. No other heading
+  starts with "Jira" or "Sheet": a note on the ticket's lane is
+  `## Ticket in Jira`, not `## Jira status`.
+- **`report.json`**: after `report.md`, write
+  `test-cases/<KEY>/report.json`, listing exactly what approving the draft
+  posts. The testing UI offers "Approve & post" only when it lists
+  something, and the post run posts only what it lists:
+
+  ```json
+  {
+    "posts": [{ "heading": "Jira: comment on SHOP-123", "kind": "comment", "issue": "SHOP-123" }],
+    "cells": ["J196", "K196"],
+    "nothingToPost": null
+  }
+  ```
+
+  `posts`: one entry per `## Jira:` section, its heading without `## `
+  (`kind` is `comment` or `bug`). `cells`: every sheet cell whose value
+  changes, as an A1 address, including cells marked "(needs permission)";
+  cells that stay are left out. When both lists are empty, the draft posts
+  nothing: `nothingToPost` says why in one line (the rule or the missing
+  result that holds it back, and what comes first), and `report.md` then
+  has no `## Jira:` section and no changed cell.
 
 The templates below are defaults. Where `context.md` sets rules for the
 wording of comments, Bugs or sheet notes (for example what developers can
