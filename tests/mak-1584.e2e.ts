@@ -15,10 +15,10 @@ describe('MAK-1584 Verzekeringen: the "V.a." price on the Woonverzekering card i
   test('MAK-1584-TC01: via the Overzicht, the Woonverzekering card\'s \'V.a.\' price shows at once, without a loader', { tags: ['AC1', 'priority-low'] }, async ({ app, screen, browser }) => {
     await browser.setViewport({ width: 1440, height: 900 });
     await app.open('/overzicht');
-    // A new customer gets the welcome screen, where Verzekeringen starts from 'Kies je verzekering'.
-    await expect(screen.getByRole('link', 'Kies je verzekering')).toBeVisible({ timeout: 20_000 });
+    // The Overzicht lists the products under 'Product toevoegen'; Verzekeringen is one of them.
+    await expect(screen.getByRole('heading', 'Product toevoegen')).toBeVisible({ timeout: 20_000 });
     await closeUpdatesDialog(screen);
-    await screen.getByRole('link', 'Kies je verzekering').tap();
+    await screen.getByRole('link', /^Verzekeringen/).tap();
     await expect(screen.getByRole('button', 'Woonverzekering')).toBeVisible();
     // At once: no loader in between, the price is there within a moment of the page.
     await expect(screen.getByText(PRICE).first()).toBeVisible({ timeout: 1_000 });
@@ -28,9 +28,10 @@ describe('MAK-1584 Verzekeringen: the "V.a." price on the Woonverzekering card i
   test('MAK-1584-TC02: the same via Toevoegen', { tags: ['AC2', 'priority-low'] }, async ({ app, screen, browser }) => {
     await browser.setViewport({ width: 1440, height: 900 });
     await app.open('/toevoegen');
-    await expect(screen.getByRole('link', 'Kies je verzekering')).toBeVisible({ timeout: 20_000 });
+    // /toevoegen redirects to the Overzicht, with the same 'Product toevoegen' list.
+    await expect(screen.getByRole('heading', 'Product toevoegen')).toBeVisible({ timeout: 20_000 });
     await closeUpdatesDialog(screen);
-    await screen.getByRole('link', 'Kies je verzekering').tap();
+    await screen.getByRole('link', /^Verzekeringen/).tap();
     await expect(screen.getByRole('button', 'Woonverzekering')).toBeVisible();
     await expect(screen.getByText(PRICE).first()).toBeVisible({ timeout: 1_000 });
   });

@@ -57,17 +57,18 @@ describe('MAK-1783 Temporarily replace Terms link with new Gebruiksvoorwaarden (
   });
 
   // The fields are on the e-mail form; the 'gebruikersvoorwaarden' link must be there too (AC3).
+  // As in TC02, the new tab is checked by target="_blank" and the PDF by its download.
   test('MAK-1783-TC05: login screen: the link opens the PDF in a new tab and entered data is kept', { tags: ['AC3', 'priority-high'] }, async ({ app, screen, browser }) => {
     await app.open(`${LOGIN}/inloggen/e-mail`);
     await screen.getByRole('textbox', 'E-mail').fill(TEST_EMAIL);
     const terms = screen.getByRole('link', 'gebruikersvoorwaarden');
-    await expect(terms).toBeVisible();
+    await expect(terms).toHaveAttribute('target', '_blank');
 
-    const pdf = await browser.waitForPopup(() => terms.click());
-    const pdfUrl = await pdf.url();
-    await pdf.close();
+    const pdf = await browser.waitForDownload(() => terms.click());
+    const { text } = await extractText(new Uint8Array(readFileSync(pdf.absolutePath)), { mergePages: true });
 
-    expect(pdfUrl).toMatch(TERMS_PDF);
+    expect(pdf.suggestedFilename).toMatch(/\.pdf$/);
+    expect(text).toContain(TERMS_VERSION);
     await expect(screen.getByRole('textbox', 'E-mail')).toHaveValue(TEST_EMAIL);
   });
 
@@ -79,13 +80,13 @@ describe('MAK-1783 Temporarily replace Terms link with new Gebruiksvoorwaarden (
     await screen.getByRole('textbox', 'Naam').fill(TEST_NAME);
     await screen.getByRole('textbox', 'E-mail').fill(TEST_EMAIL);
     const terms = screen.getByRole('link', 'gebruikersvoorwaarden');
-    await expect(terms).toBeVisible();
+    await expect(terms).toHaveAttribute('target', '_blank');
 
-    const pdf = await browser.waitForPopup(() => terms.click());
-    const pdfUrl = await pdf.url();
-    await pdf.close();
+    const pdf = await browser.waitForDownload(() => terms.click());
+    const { text } = await extractText(new Uint8Array(readFileSync(pdf.absolutePath)), { mergePages: true });
 
-    expect(pdfUrl).toMatch(TERMS_PDF);
+    expect(pdf.suggestedFilename).toMatch(/\.pdf$/);
+    expect(text).toContain(TERMS_VERSION);
     await expect(screen.getByRole('textbox', 'Naam')).toHaveValue(TEST_NAME);
     await expect(screen.getByRole('textbox', 'E-mail')).toHaveValue(TEST_EMAIL);
     await expect(screen.getByRole('checkbox')).toHaveCount(0);

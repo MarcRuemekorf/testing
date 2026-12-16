@@ -36,12 +36,14 @@ describe('MAK-1645 Mobiel Mijn abonnement: the subscription card shows all detai
     // The card fills in stages; read it once the subscription details and the plan are in.
     await expect(screen.getByRole('main').getByText(/Contracttype/).first()).toBeVisible({ timeout: 20_000 });
     await expect(screen.getByRole('main').getByText(/GB data per maand/).first()).toBeVisible();
-    await expect(screen.getByRole('main').getByText(/Je nummer wordt overgezet|Je nummer volgt|nieuw nummer/i).first()).toBeVisible();
+    await expect(screen.getByRole('main').getByText(/Je nummer (\S+ )?wordt overgezet|Je nummer volgt|nieuw nummer/i).first()).toBeVisible();
     const text = await browser.evaluate(() => (document.querySelector('main') as HTMLElement).innerText);
     if (/overgezet|overzetten|nummerbehoud/i.test(text)) {
       // A number transfer is announced: the card says which number moves and on which day.
-      expect(text, 'porting number and planned date').toMatch(new RegExp(`(06-?\\d{8}).*${DATE}|${DATE}.*(06-?\\d{8})`, 's'));
-      expect(text, 'a planned transfer date near the transfer notice').toMatch(new RegExp(`overgezet[\\s\\S]{0,160}${DATE}|${DATE}[\\s\\S]{0,160}overgezet`, 'i'));
+      // The order and activation dates are no transfer date, so leave them out.
+      const transfer = text.replace(new RegExp(`(Besteld op|Actief sinds) ${DATE}`, 'g'), '');
+      expect(transfer, 'porting number and planned date').toMatch(new RegExp(`(06-?\\d{8}).*${DATE}|${DATE}.*(06-?\\d{8})`, 's'));
+      expect(transfer, 'a planned transfer date near the transfer notice').toMatch(new RegExp(`overgezet[\\s\\S]{0,160}${DATE}|${DATE}[\\s\\S]{0,160}overgezet`, 'i'));
     } else {
       expect(text).toMatch(/nieuw nummer|06-\d{8}/i);
     }

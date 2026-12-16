@@ -62,7 +62,8 @@ describe('MAK-2019 Web login: the normal login return is sent to the staff login
 
     await screen.getByRole('button', 'Verder en account aanmaken').tap();
     await screen.getByRole('link', 'Doorgaan met e-mail').tap();
-    await screen.getByRole('textbox', 'Naam').fill('Test Gebruiker');
+    await screen.getByRole('textbox', 'Voornaam').fill('Test');
+    await screen.getByRole('textbox', 'Achternaam').fill('Gebruiker');
     await screen.getByRole('textbox', 'E-mail').fill(`mak2019-${stamp}@example.com`);
     await screen.getByRole('textbox', 'Wachtwoord').fill(password);
     await screen.getByRole('textbox', 'Bevestig wachtwoord').fill(password);

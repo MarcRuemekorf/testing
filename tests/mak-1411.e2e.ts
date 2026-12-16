@@ -66,6 +66,10 @@ describe('MAK-1411 popup layout per width', { tags: ['MAK-1411', 'topic-app-ui']
   test('MAK-1411-TC04: bottom sheet on a phone, centred popup on desktop', { tags: ['AC4', 'priority-low'] }, async ({ app, screen, browser }) => {
     await browser.setViewport({ width: 390, height: 844 });
     await openOverzicht({ app, screen });
+    // Other stories' tests leave an unfinished Mobiel order on this account; its resume sheet covers the page
+    // at phone width a few seconds after load. Nee, stoppen discards that leftover order.
+    const resume = screen.getByRole('dialog').filter({ hasText: 'Verder gaan waar je was gebleven?' });
+    try { await expect(resume).toBeVisible({ timeout: 6_000 }); await resume.getByRole('button', 'Nee, stoppen').tap(); await expect(resume).toBeHidden(); } catch { /* no unfinished order */ }
     await screen.getByRole('button', 'Ontdek al onze producten').tap();
     await expect(screen.getByRole('dialog').filter({ hasText: 'Kies je product' })).toBeVisible();
     const phone = await popupBox({ browser });

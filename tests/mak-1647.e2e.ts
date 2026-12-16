@@ -29,6 +29,6 @@ describe('MAK-1647 Account > Verhuizen: only refer to customer service (phone nu
     await app.open('/account/verhuizen');
     await expect(browser, '/account/verhuizen opens its own page').toHaveURL(/\/account\/verhuizen/);
     await expect(screen.getByRole('main').getByText(PHONE_NUMBER).first()).toBeVisible();
-    if (serviceHours) await expect(screen.getByRole('main').getByText(serviceHours).first()).toBeVisible();
+    if (serviceHours) await expect(screen.getByRole('main').getByText(serviceHours, { exact: false }).first()).toBeVisible();
   });
 });
