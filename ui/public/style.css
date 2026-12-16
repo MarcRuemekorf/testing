@@ -494,7 +494,7 @@ button.primary.danger:hover { background: #d92d20; filter: brightness(1.08); }
 .group-toggle .icon { width: 14px; height: 14px; transform: rotate(90deg); transition: transform .15s; }
 .group.folded .group-toggle .icon { transform: none; }
 .group.folded { padding-bottom: 0; }
-.group-other .item, .group-finished .item { opacity: .75; }
+.group-other .item, .group-finished .item, .group-archived .item { opacity: .75; }
 .item-foot .next-line { color: var(--ink); opacity: .8; flex: 1; min-width: 0; }
 .item-foot .tier { font-weight: 600; }
 .pill.mismatch { display: inline-flex; align-items: center; gap: 3px; }

@@ -121,9 +121,6 @@ const renderSettings = () => {
       return done.length ? `<details class="settings-fold"><summary class="settings-group">Finished stories <span class="muted">${done.length}</span></summary>
       <ul class="settings-list">${done.map(s => settingRow('check', `<a href="#/${esc(s.key)}">${esc(s.key)}</a>`, `${esc(s.summary)} <span class="muted">· ${esc(placeOf(s).line)}</span>`)).join('')}</ul></details>` : '';
     })()}
-    ${overview.archived?.length ? `<h3 class="settings-group">Archived stories</h3>
-    <ul class="settings-list">${overview.archived.map(a => settingRow('inbox', esc(a.key), `${esc(a.summary)} <span class="muted">· archived ${esc(fmt(a.archivedAt))}</span>`,
-      `<button type="button" class="small-btn quiet" data-restore="${esc(a.key)}">Restore</button>`)).join('')}</ul>` : ''}
     <h3 class="settings-group">Connections</h3>
     <ul class="settings-list">
       ${(() => {
@@ -139,9 +136,6 @@ const renderSettings = () => {
     </ul>
     <p class="settings-note">${icon('info')}<span>To switch tester, run <code>/setup</code> in Claude Code.</span></p>`;
   $('settings-session').onclick = () => { settings.close(); openSession('form'); };
-  $('settings-body').querySelectorAll('[data-restore]').forEach(b => b.onclick = async () => {
-    try { await api(`/api/archive/${b.dataset.restore}/restore`, { method: 'POST' }); await loadOverview(); renderSettings(); render(); } catch (e) { alert(e.message); }
-  });
   const renew = $('settings-renew');
   if (renew) renew.onclick = async () => {
     try { await api('/api/qa-access', { method: 'POST' }); await refresh(); } catch (e) { alert(e.message); }
@@ -341,7 +335,7 @@ const GROUPS = [
   // Only while searching: finished stories are otherwise in Settings.
   { id: 'finished', title: 'Finished' },
 ];
-const folded = new Set(['other']);
+const folded = new Set(['other', 'archived']);
 // Whose a story's sheet row is now, as a label: another tester's name, or nobody's yet.
 // Another tester's name needs no pill: the row's line already names them.
 const ownerPill = (o) => o?.state === 'unclaimed' ? `<span class="pill" title="Sheet row ${esc(o.row)} has no tester yet: put your name in it">Unclaimed</span>` : '';
@@ -425,6 +419,17 @@ const renderInbox = () => {
       ${folded.has(g.id) ? '' : items.map(s => item(s, g.id === 'prepare')).join('')}
     </section>`;
   }).join('');
+  // Archived stories (test-cases/.archive/) have no story page any more: only a way back.
+  const archived = (overview.archived ?? []).filter(a => !q || `${a.key} ${a.summary}`.toLowerCase().includes(q));
+  const archivedGroup = archived.length ? `<section class="group group-archived${folded.has('archived') ? ' folded' : ''}">
+      <header class="group-head"><h3><button class="group-toggle" data-fold="archived" aria-expanded="${!folded.has('archived')}">${icon('chevron')}Archived</button> <span class="count">${archived.length}</span></h3></header>
+      ${folded.has('archived') ? '' : archived.map(a => `
+      <div class="item">
+        <div class="item-top"><span class="key">${esc(a.key)}</span><button class="group-action" data-restore="${esc(a.key)}" title="Back into the inbox">Restore</button></div>
+        <div class="desc">${esc(a.summary)}</div>
+        <div class="item-foot"><span class="next-line">Archived ${esc(fmt(a.archivedAt))}</span></div>
+      </div>`).join('')}
+    </section>` : '';
   const keepFocus = document.activeElement?.id === 'search';
   // The inbox is rebuilt on every change; keep the reader where they were.
   const scrollTop = inboxEl.querySelector('.pane-scroll')?.scrollTop ?? 0;
@@ -439,7 +444,7 @@ const renderInbox = () => {
       <input type="search" id="search" placeholder="Search key or description" value="${esc(filter.q)}">
       ${nFilters ? `<div class="filter-note">${nFilters} filter${nFilters > 1 ? 's' : ''} on · ${list.length} shown <button class="linkish" id="clear-filters">Clear</button></div>` : ''}
     </div>
-    <div class="pane-scroll">${groups || `<div class="placeholder">${overview.stories.length ? (filterCount() || q ? 'No stories match.' : 'Nothing to do: every story is finished.') : 'No stories. Pick a domain in Settings, or run /collect in Claude Code.'}</div>`}</div>`;
+    <div class="pane-scroll">${groups || `<div class="placeholder">${overview.stories.length ? (filterCount() || q ? 'No stories match.' : 'Nothing to do: every story is finished.') : 'No stories. Pick a domain in Settings, or run /collect in Claude Code.'}</div>`}${archivedGroup}</div>`;
   inboxEl.querySelector('.pane-scroll').scrollTop = scrollTop;
   inboxEl.querySelectorAll('[data-fold]').forEach(b => b.onclick = () => { folded.has(b.dataset.fold) ? folded.delete(b.dataset.fold) : folded.add(b.dataset.fold); renderInbox(); });
   $('sync').onclick = () => sessionJob() ? openSession() : startSync();
@@ -452,6 +457,9 @@ const renderInbox = () => {
     inboxEl.querySelector(`.pick[value="${CSS.escape(c.value)}"]`)?.focus({ preventScroll: true });
   });
   inboxEl.querySelectorAll('[data-prepare]').forEach(b => b.onclick = () => prepareBatch(b.dataset.prepare.split(',')));
+  inboxEl.querySelectorAll('[data-restore]').forEach(b => b.onclick = async () => {
+    try { await api(`/api/archive/${b.dataset.restore}/restore`, { method: 'POST' }); await refresh(); } catch (e) { alert(e.message); }
+  });
   const clear = $('clear-filters');
   if (clear) clear.onclick = () => { for (const k of Object.keys(activeFilters)) delete activeFilters[k]; saveFilters(); renderInbox(); renderFooter(); };
   const search = $('search');
@@ -1028,10 +1036,10 @@ const claimStory = (s) => {
   });
 };
 
-// Moves the story folder to test-cases/.archive/: out of the inbox, restorable from Settings.
+// Moves the story folder to test-cases/.archive/: into the inbox's Archived group, restorable from there.
 const archiveStory = (key) => ask({
   title: `Archive ${key}?`,
-  body: `<p>It leaves your inbox. Its test plan, results and report stay in <code>test-cases/.archive/${esc(key)}</code>, and Settings can restore it.</p><p class="small muted">Nothing changes in Jira or the sheet.</p>`,
+  body: `<p>It leaves your inbox. Its test plan, results and report stay in <code>test-cases/.archive/${esc(key)}</code>, and the inbox's Archived group can restore it.</p><p class="small muted">Nothing changes in Jira or the sheet.</p>`,
   ok: 'Archive', okIcon: 'inbox',
 }).then(async (yes) => {
   if (!yes) return;
