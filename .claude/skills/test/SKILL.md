@@ -6,7 +6,7 @@ argument-hint: "[STORY-KEY...] [--rerun-failed]"
 
 # Run e2e tests
 
-Third stage of the testing pipeline (collect → prepare → **test** → report).
+Third stage of the TestPilot pipeline (collect → prepare → **test** → report).
 
 **Which stories**: the keys given as arguments. With none, use every story
 in `session.stories` from `test-cases/config.json` that has a `cases.json`.
@@ -141,7 +141,7 @@ evidence, not the tester's observation, so it never sets a result itself:
   the proof supports, spelled as `context.md` lists it, or `null` when it
   supports none (it's unclear, or shows something else). Proof fits best
   where the case can only be checked from the inside (`manualReason`). The
-  tester adopts the proposal in the testing UI or not; leave `status`,
+  tester adopts the proposal in the TestPilot UI or not; leave `status`,
   `sheetState` and `manual` alone.
 - **Manual case with a `manual` result**: no `proof`. The tester decided.
 - **e2e case**: the run decides, always. Set `conflict` when the proof
@@ -163,7 +163,7 @@ After the final run, build `test-cases/<KEY>/results.json` from
 Every case in `cases.json` appears exactly once in `results.json`.
 
 An e2e case can hold the tester's **verdict**: they disagreed with the
-run in the testing UI. Its `verdict` (result, note, and the run outcome
+run in the TestPilot UI. Its `verdict` (result, note, and the run outcome
 it was given on) replaces the run's result, and the run's own fields are
 kept under `e2e`. Classify from the run as always, ignoring the verdict,
 and let the script decide whether it still holds: when the old
@@ -177,7 +177,7 @@ When a `results.json` already exists, carry each case's `reportedAs` and
 `recordedInSheet` over into the new one. Report relies on them to know
 what is already in Jira and the sheet, so dropping them leads to duplicate
 posts. Also keep a manual case exactly as it is when it has a `manual`
-field: that is the tester's own result, recorded in the testing UI, with
+field: that is the tester's own result, recorded in the TestPilot UI, with
 its `status`, `classification` and `sheetState`. It counts toward `row`
 and `summary` like a run case.
 

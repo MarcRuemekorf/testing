@@ -2,7 +2,7 @@
 
 Every question the pipeline asks the tester, in `openQuestions` of
 `cases.json` (prepare, test, refine) or in the `## Open questions` section of
-`report.md` (report), uses this shape, so the testing UI can show it as a
+`report.md` (report), uses this shape, so the TestPilot UI can show it as a
 short question with an answer control that fits it:
 
 ```json

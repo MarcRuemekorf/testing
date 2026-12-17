@@ -7,7 +7,7 @@ disable-model-invocation: true
 
 # Report findings to Jira
 
-Last stage of the testing pipeline (collect → prepare → test → **report**).
+Last stage of the TestPilot pipeline (collect → prepare → test → **report**).
 
 **Which stories**: the keys given as arguments. With none, use every story
 in `session.stories` from `test-cases/config.json` that has a
@@ -144,7 +144,7 @@ of the flow that AC doesn't cover.
 Write all drafts to `test-cases/<KEY>/report.md` and show them to the
 user.
 
-**Layout of `report.md`**, which the testing UI reads to show the draft,
+**Layout of `report.md`**, which the TestPilot UI reads to show the draft,
 take comments on it, and post it:
 
 - **One draft**, never alternatives side by side (no "Draft A / Draft B").
@@ -163,7 +163,7 @@ take comments on it, and post it:
   `## Ticket in Jira`, not `## Jira status`.
 - **`report.json`**: after `report.md`, write
   `test-cases/<KEY>/report.json`, listing exactly what approving the draft
-  posts. The testing UI offers "Approve & post" only when it lists
+  posts. The TestPilot UI offers "Approve & post" only when it lists
   something, and the post run posts only what it lists:
 
   ```json

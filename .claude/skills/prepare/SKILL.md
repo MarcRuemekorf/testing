@@ -6,7 +6,7 @@ argument-hint: "[STORY-KEY...]"
 
 # Prepare test cases
 
-Second stage of the testing pipeline (collect → **prepare** → test → report).
+Second stage of the TestPilot pipeline (collect → **prepare** → test → report).
 It reads `test-cases/<KEY>/source.md` and writes `test-cases/<KEY>/cases.json`.
 It works offline from those files and calls no MCP server. If `source.md` is
 missing, or older than the user expects, run collect first.

@@ -1,4 +1,4 @@
-// Testing UI in three panes: the inbox of collected stories (left), the selected story's
+// The TestPilot UI in three panes: the inbox of collected stories (left), the selected story's
 // context, configuration and test actions (middle), and its results with the suggested next
 // step (right). Actions run the pipeline's skills through the local server.
 const $ = (id) => document.getElementById(id);

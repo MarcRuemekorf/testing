@@ -1,4 +1,4 @@
-// Shared by the testing UI and scripts/rerun.mjs: how results.json combines its cases into the
+// Shared by the TestPilot UI and scripts/rerun.mjs: how results.json combines its cases into the
 // ticket's row and summary, and the fingerprint of the plan the tests were written for.
 import { createHash } from 'node:crypto';
 

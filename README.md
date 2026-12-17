@@ -1,6 +1,6 @@
-# testing
+# TestPilot
 
-A Claude Code pipeline for testing Jira stories end to end. It collects
+TestPilot is a Claude Code pipeline for testing Jira stories end to end. It collects
 acceptance criteria from Jira and test cases from a Google Sheet, turns them
 into [e2e](https://e2e.com) tests, runs those tests against your app, records
 the results in the sheet the way the sheet's own instructions say, and

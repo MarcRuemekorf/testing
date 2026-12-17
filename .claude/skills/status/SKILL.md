@@ -1,6 +1,6 @@
 ---
 name: status
-description: Shows where the testing pipeline stands - the setup, the current session, which stage each story has reached (collected, prepared, tested, reported) from the files in test-cases/, what is out of date, the open questions from every cases.json gathered in one list, the sheet to-dos, mismatches between the sheet's results and the stories' Jira statuses, and the next command to run. Read-only: it writes nothing. Use when asked where things stand, where we left off, what is next, or what is still open.
+description: Shows where the TestPilot pipeline stands - the setup, the current session, which stage each story has reached (collected, prepared, tested, reported) from the files in test-cases/, what is out of date, the open questions from every cases.json gathered in one list, the sheet to-dos, mismatches between the sheet's results and the stories' Jira statuses, and the next command to run. Read-only: it writes nothing. Use when asked where things stand, where we left off, what is next, or what is still open.
 argument-hint: "[STORY-KEY...] | all"
 ---
 
@@ -28,13 +28,13 @@ out.
 **Not yours**: a story whose sheet row now holds another tester's name
 (claimed after it was collected) is theirs. Read the Tester cell of every
 listed story's row, list these under "Not yours" with the tester, and
-suggest archiving them in the testing UI, or, once agreed with that
+suggest archiving them in the TestPilot UI, or, once agreed with that
 tester, taking the row over with Collect on the story's page there.
 Never suggest testing,
 reporting or moving them.
 
 **No retest needed**: a story in `test-cases/.noretest.json` came back to
-QA Testing, and the tester decided in the testing UI that it needs no
+QA Testing, and the tester decided in the TestPilot UI that it needs no
 retest (with the reason, such as a defect moved to its own Bug). It holds
 until a run or manual result newer than its `at`. List it once as "no
 retest needed" with the reason, not as ready for a retest, and leave out

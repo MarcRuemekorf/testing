@@ -1,6 +1,6 @@
 End-to-end tests use e2e; read .claude/skills/e2e/SKILL.md before writing or running one.
 
-## Testing pipeline
+## TestPilot pipeline
 
 **Black-box only: we have no access to the app's source code.** Every case is tested from the outside, the way a user or a browser sees the app: pages, URLs, public files (robots.txt, sitemap.xml), HTTP responses, the browser's DevTools (network, console, cookies, page source), emails, and what Jira, the sheet and the developers' comments say. Never write a step that needs the code, a repository, a build, a database, or an admin the tester doesn't have. When a criterion can only be checked from the inside, say so in the case (`manualReason`) and suggest the outside evidence that comes closest, or proof to ask the developer for.
 

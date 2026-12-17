@@ -6,7 +6,7 @@ argument-hint: "[STORY-KEY...] [jql:\"...\"] [topic:<topic>] [sheet-url]"
 
 # Collect test cases
 
-First stage of the testing pipeline:
+First stage of the TestPilot pipeline:
 
 1. **collect** (this skill) → session in `test-cases/config.json`, and `test-cases/<KEY>/source.md` per story
 2. prepare → `test-cases/<KEY>/cases.json`
@@ -88,11 +88,11 @@ How the scope resolves:
     row number, key) and who it is assigned to, and give the follow-up:
     to take it over, agree it with that tester and change the name in the
     sheet, then run collect again. The sheet decides who tests a row, so
-    collect offers no way around it. (The testing UI's Collect button on a
+    collect offers no way around it. (The TestPilot UI's Collect button on a
     story's page writes the tester's name in that one Tester cell after the
     tester confirms; this skill never does.)
 - **Archived stories**: a story with a folder in `test-cases/.archive/`
-  was archived by the tester in the testing UI. Leave it out of a topic
+  was archived by the tester in the TestPilot UI. Leave it out of a topic
   collect or sync and name it. Collect it only when its key is given, and
   then ask the tester to restore it in the UI first, so its earlier work
   comes back instead of a fresh folder.
@@ -106,7 +106,7 @@ How the scope resolves:
 - **The stories come from the selected rows**: the distinct values in their
   story-key column, plus any keys or JQL results given explicitly. For an
   explicit key, also take its rows that pass the topic filter. When the
-  tester imports specific keys into the current session (the testing UI's
+  tester imports specific keys into the current session (the TestPilot UI's
   Import), take every row of those keys whatever its topic: the tester
   named the ticket. The tester check above still applies to those rows.
 - **When topic matches no sheet rows** (no topic column or tab, or no
@@ -167,7 +167,7 @@ without its own row, use its parent story instead and say so.
      field): id, file name, type, size, who added it and when. Never
      download one here. Most are extra context, so the tester fetches a
      story's attachments when needed, with the Fetch attachments button on
-     its page in the testing UI.
+     its page in the TestPilot UI.
    - Acceptance criteria may be in a custom field, in a description section
      ("Acceptance criteria", "AC", "Given/When/Then"), or in a checklist.
      Look in all three. Copy them **verbatim**, number them `AC1`, `AC2`, ...

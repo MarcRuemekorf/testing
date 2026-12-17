@@ -1,4 +1,5 @@
 {
+  "name": "testpilot",
   "private": true,
   "type": "module",
   "devDependencies": {
