@@ -439,6 +439,9 @@ const stageOfRow = (s, place) => {
 };
 const shortKey = (key) => key.replace(/^[A-Z][A-Z0-9]*-/, '');
 
+// The TestPilot mark: four square-cut ticks turned around the centre, like a propeller.
+const logo = (size) => `<span class="brand-mark" aria-hidden="true"><svg width="${size}" height="${size}" viewBox="0 0 48 48" fill="none" stroke="#fff" stroke-width="5">${[0, 90, 180, 270].map(r => `<path d="M13.5 8.5 21 16 34.5 2.5" transform="rotate(${r} 24 24)"/>`).join('')}</svg></span>`;
+
 const renderInbox = () => {
   $('inbox-pane').classList.toggle('rail', collapsed);
   if (collapsed) { filtersPanel.hidden = true; return renderRail(); }
@@ -497,7 +500,7 @@ const renderInbox = () => {
   const open = (sc) => all.filter(s => inScope(s, sc) && !['finished'].includes(s.place.group)).length;
   inboxEl.innerHTML = `
     <div class="inbox-top">
-      <div class="brand"><span class="brand-mark">${icon('check')}</span>Inbox <span class="count">${list.filter(s => !['other', 'finished'].includes(s.place.group)).length}</span></div>
+      <div class="brand" role="img" aria-label="TestPilot">${logo(18)}<span class="wordmark" aria-hidden="true">Test<span>Pilot</span></span></div>
       <div class="inbox-tools">
         <button id="import" class="icon-btn" title="Import tickets by key into the domain" aria-label="Import tickets" ${overview.session && !sessionJob() ? '' : 'disabled'}>${icon('import')}</button>
         <button id="sync" class="icon-btn sync${sessionJob() ? ' spinning' : ''}" title="${sessionJob() ? `${esc(sessionJob().title)}…` : `Sync with Jira and the sheet: collect ${esc(overview.session?.topic ?? 'the domain')} again and check Jira`}" aria-label="Sync with Jira and the sheet" ${overview.session || sessionJob() ? '' : 'disabled'}>${icon('refresh')}</button>
@@ -543,7 +546,7 @@ const renderRail = () => {
     .filter(s => scopeOf(s) === 'mine' && !['finished', 'other'].includes(s.place.group))
     .sort((a, b) => order[a.place.group] - order[b.place.group] || a.place.rank - b.place.rank || a.key.localeCompare(b.key, undefined, { numeric: true }));
   inboxEl.innerHTML = `<div class="rail-col">
-    <span class="brand-mark" aria-hidden="true">${icon('check')}</span>
+    ${logo(21)}
     <button class="icon-btn" id="inbox-expand" aria-label="Expand inbox" title="Expand inbox  ]">${icon('panel')}</button>
     <div class="rail-sep"></div>
     ${mine.map(s => {
