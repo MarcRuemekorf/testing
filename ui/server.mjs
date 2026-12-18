@@ -616,7 +616,9 @@ const afterTestRun = (job) => {
 const runProcess = (job, command, args, streamJson) => {
   const child = spawn(command, args, { cwd: ROOT, env: { ...process.env }, stdio: ['ignore', 'pipe', 'pipe'] });
   job.child = child;
-  const emit = (event) => {
+  const emit = (e) => {
+    // When it happened, for the time column of the Run screen's log.
+    const event = { ...e, at: new Date().toISOString() };
     job.events.push(event);
     appendFileSync(job.log, JSON.stringify(event) + '\n');
     for (const res of job.listeners) res.write(`data: ${JSON.stringify(event)}\n\n`);
